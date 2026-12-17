@@ -38,7 +38,7 @@ export function StagesView({ data }: { data: AdminData }) {
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Etapy</h1>
-          <p className="mt-0.5 text-sm text-ink-muted">{project.name} · {stages.filter((s) => s.status === 'completed').length}/{stages.length} zakończonych. Przeciągnij, aby zmienić kolejność.</p>
+          <p className="mt-0.5 text-sm text-ink-muted">{project.name} · {stages.filter((s) => s.status === 'completed').length}/{stages.filter((s) => s.status !== 'rejected').length} zakończonych. Przeciągnij, aby zmienić kolejność.</p>
         </div>
         {canEdit && <Button onClick={() => setEditing('new')}><LuPlus className="h-4 w-4" />Dodaj etap</Button>}
       </div>

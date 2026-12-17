@@ -73,7 +73,8 @@ export function ProjectsView({ data, onOpen }: { data: AdminData; onOpen: () => 
       <ul className="grid gap-3 sm:grid-cols-2">
         {projects.map((p) => {
           const done = p.stages.filter((s) => s.status === 'completed').length
-          const pct = p.stages.length ? Math.round((done / p.stages.length) * 100) : 0
+          const total = p.stages.filter((s) => s.status !== 'rejected').length
+          const pct = total ? Math.round((done / total) * 100) : 0
           return (
             <li key={p.id} className={cn('rounded-2xl border bg-surface p-4', p.id === current?.id ? 'border-accent/40' : 'border-line')}>
               <div className="flex items-start gap-3">
@@ -87,7 +88,7 @@ export function ProjectsView({ data, onOpen }: { data: AdminData; onOpen: () => 
                   </div>
                 </div>
               </div>
-              <div className="mt-4 flex items-center gap-3"><ProgressBar value={pct} className="flex-1" /><span className="text-xs tabular-nums text-ink-muted">{done}/{p.stages.length}</span></div>
+              <div className="mt-4 flex items-center gap-3"><ProgressBar value={pct} className="flex-1" /><span className="text-xs tabular-nums text-ink-muted">{done}/{total}</span></div>
               <div className="mt-4 flex gap-2">
                 <Button size="sm" onClick={() => { select(p.id); onOpen() }}>Otwórz</Button>
                 {isAdmin && <Button size="sm" variant="secondary" onClick={() => duplicate(p)}><LuCopy className="h-3.5 w-3.5" />Duplikuj</Button>}

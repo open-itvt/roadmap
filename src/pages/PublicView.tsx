@@ -208,7 +208,9 @@ function ProjectSection({ project, tab, onTab }: { project: RoadmapProject; tab:
   const stages = project.stages
   const done = stages.filter((s) => s.status === 'completed')
   const doneCount = done.length
-  const percent = stages.length ? Math.round((doneCount / stages.length) * 100) : project.progress
+  // Rejected stages are not part of the plan, so they don't count towards the total.
+  const total = stages.filter((s) => s.status !== 'rejected').length
+  const percent = total ? Math.round((doneCount / total) * 100) : project.progress
 
   return (
     <div className="animate-fade-in">
@@ -230,7 +232,7 @@ function ProjectSection({ project, tab, onTab }: { project: RoadmapProject; tab:
         </div>
         <div className="mt-6 flex items-center gap-4">
           <ProgressBar value={percent} className="flex-1" />
-          <span className="text-sm tabular-nums text-ink-muted"><span className="font-semibold text-ink">{doneCount}</span> / {stages.length} etapów</span>
+          <span className="text-sm tabular-nums text-ink-muted"><span className="font-semibold text-ink">{doneCount}</span> / {total} etapów</span>
         </div>
       </section>
 
