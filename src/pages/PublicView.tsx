@@ -1,762 +1,325 @@
-/// <reference types="vite/client" />
-import { useState, useEffect } from 'react'
-import {
-  FaBars,
-  FaGlobe,
-  FaFileAlt,
-  FaChartBar,
-  FaClock,
-  FaUsers,
-  FaBolt,
-  FaBullseye,
-  FaExternalLinkAlt,
-  FaCheckCircle,
-  FaCircle,
-  FaExclamationTriangle,
-  FaCogs,
-} from 'react-icons/fa'
-import { useNavigate } from 'react-router-dom'
-import { useAuth } from '@/contexts/AuthContext'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { LuChevronDown, LuChevronRight, LuExternalLink, LuLock, LuRefreshCw } from 'react-icons/lu'
+import { Alert, BottomSheet, Button, cn, Field, Input, LogoMark, Skeleton } from '@/components/ui'
+import { PRIORITY_LABEL, PROJECT_STATUS, ProgressBar, StageLinks, StageMarker, StatusBadge } from '@/components/roadmap'
+import { apiErrorMessage } from '@/api/auth'
+import { roadmapApi } from '@/api/endpoints'
+import { setProjectAccess } from '@/api/projectAccess'
 import { renderProjectIcon } from '@/utils/icons'
-import type { Link, Project, Stage } from '@/types'
-import { linksApi, projectsApi, stagesApi } from '@/api/endpoints'
+import type { RoadmapProject } from '@/types'
 
-const LOADING_QUOTES = [
-  'Planowanie to mapowanie przyszłości — chwila cierpliwości.',
-  'Roadmapa: małe kroki prowadzące do dużych zmian.',
-  'Wersja po wersji — budujemy spójny kierunek.',
-  'Priorytety mówią nam, co robić następne.',
-  'Każdy etap to dowód postępu — zaraz będzie lepiej.',
-]
-
-const LOADING_QUOTE_ROTATION_MS = 4000
-const EMPTY_PROJECTS_MESSAGE = 'Nie znaleziono projektów. Odśwież stronę, aby załadować ponownie.'
-const DATABASE_UNAVAILABLE_MESSAGE =
-  'Błąd wewnętrzny: Baza danych jest niedostępna\nSkontaktuj się z administratorem strony, jeśli problem znów się powtarza'
-
-function randomQuote(): string {
-  return LOADING_QUOTES[Math.floor(Math.random() * LOADING_QUOTES.length)]
-}
-
-const PUBLIC_ROADMAP_CACHE_KEY = 'roadmap-public-cache-v2'
-const PUBLIC_ROADMAP_REFRESH_INTERVAL_MS = 30_000
-
-type PublicRoadmapSnapshot = {
-  projects: Project[]
-  stagesByProjectId: Record<string, Stage[]>
-  loadedAt: number
-}
-
-type PublicRoadmapError = {
-  message: string
-}
-
-let publicRoadmapCache: PublicRoadmapSnapshot | null = null
-
-function readSnapshotFromStorage(): PublicRoadmapSnapshot | null {
-  if (typeof window === 'undefined') {
-    return null
-  }
-
-  try {
-    const raw = window.sessionStorage.getItem(PUBLIC_ROADMAP_CACHE_KEY)
-    if (!raw) {
-      return null
-    }
-
-    const parsed = JSON.parse(raw) as PublicRoadmapSnapshot
-    if (!parsed || !Array.isArray(parsed.projects) || typeof parsed.stagesByProjectId !== 'object') {
-      return null
-    }
-
-    return parsed
-  } catch {
-    return null
-  }
-}
-
-function writeSnapshotToStorage(snapshot: PublicRoadmapSnapshot): void {
-  if (typeof window === 'undefined') {
-    return
-  }
-
-  try {
-    window.sessionStorage.setItem(PUBLIC_ROADMAP_CACHE_KEY, JSON.stringify(snapshot))
-  } catch {
-    // Ignore storage quota / serialization issues.
-  }
-}
-
-function getCachedSnapshot(): PublicRoadmapSnapshot | null {
-  return publicRoadmapCache ?? readSnapshotFromStorage()
-}
-
-async function loadProjectStages(projectId: string): Promise<Stage[]> {
-  const liveStages = await stagesApi.getByProjectId(projectId)
-
-  const stagesWithLinks = await Promise.all(
-    liveStages.map(async (stage) => {
-      try {
-        const links = await linksApi.getByStageId(projectId, stage.id)
-        return { ...stage, links }
-      } catch {
-        return { ...stage, links: [] }
-      }
-    })
-  )
-
-  return stagesWithLinks.sort((left, right) => left.order - right.order)
-}
-
-async function loadPublicRoadmapSnapshot(): Promise<PublicRoadmapSnapshot> {
-  const projects = await projectsApi.getAll()
-
-  if (projects.length === 0) {
-    return {
-      projects: [],
-      stagesByProjectId: {},
-      loadedAt: Date.now(),
-    }
-  }
-
-  const stageEntries = await Promise.all(
-    projects.map(async (project) => [project.id, await loadProjectStages(project.id)] as const)
-  )
-
-  return {
-    projects,
-    stagesByProjectId: Object.fromEntries(stageEntries),
-    loadedAt: Date.now(),
-  }
-}
-
-function getBuildDate(): string {
-  const buildDate = (import.meta.env as Record<string, string | undefined>).VITE_BUILD_DATE
-  if (buildDate) return buildDate
-  const today = new Date()
-  return today.toISOString().split('T')[0]
-}
-
-function formatRefreshLabel(timestamp: number): string {
-  const date = new Date(timestamp)
-  const formattedDate = date.toLocaleDateString('pl-PL')
-  const formattedTime = date.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
-  return `Zaktualizowano dane o ${formattedDate} - ${formattedTime}`
-}
-
-function getProjectGitHubLinks(stages: Stage[]): Link[] {
-  const seenUrls = new Set<string>()
-
-  return stages
-    .flatMap((stage) => stage.links ?? [])
-    .filter((link) => link.type === 'github' && !seenUrls.has(link.url) && seenUrls.add(link.url))
-}
+const REFRESH_INTERVAL_MS = 60_000
 
 export function PublicView() {
-  const navigate = useNavigate()
-  const { isAuthenticated, logout } = useAuth()
-  const cachedSnapshot = getCachedSnapshot()
-  const [projects, setProjects] = useState<Project[]>(cachedSnapshot?.projects ?? [])
-  const [stagesByProjectId, setStagesByProjectId] = useState<Record<string, Stage[]>>(cachedSnapshot?.stagesByProjectId ?? {})
-  const [selectedProject, setSelectedProject] = useState<Project | null>(cachedSnapshot?.projects[0] ?? null)
-  const [activeTab, setActiveTab] = useState<'roadmap' | 'details'>('roadmap')
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [loading, setLoading] = useState(!cachedSnapshot)
-  const [lastRefreshAt, setLastRefreshAt] = useState<number>(cachedSnapshot?.loadedAt ?? 0)
-  const [loadingQuote, setLoadingQuote] = useState(() => randomQuote())
-  const [loadError, setLoadError] = useState<PublicRoadmapError | null>(null)
-  const selectedProjectStages = selectedProject ? stagesByProjectId[selectedProject.id] ?? [] : []
-  const selectedProjectLinks = selectedProject ? getProjectGitHubLinks(selectedProjectStages) : []
-  const primaryProjectLink = selectedProject?.projectLinkUrl ?? selectedProjectLinks[0]?.url ?? '#'
+  const [projects, setProjects] = useState<RoadmapProject[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(() => localStorage.getItem('roadmap-selected-project'))
+  const [tab, setTab] = useState<'roadmap' | 'details'>('roadmap')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [refreshedAt, setRefreshedAt] = useState<number | null>(null)
 
-  const applySnapshot = (snapshot: PublicRoadmapSnapshot) => {
-    publicRoadmapCache = snapshot
-    writeSnapshotToStorage(snapshot)
-    setProjects(snapshot.projects)
-    setStagesByProjectId(snapshot.stagesByProjectId)
-    setLoadError(null)
-    setSelectedProject((current) => {
-      if (current) {
-        const matched = snapshot.projects.find((project) => project.id === current.id)
-        if (matched) {
-          return matched
-        }
-      }
-      return snapshot.projects[0] ?? null
-    })
-    setLastRefreshAt(snapshot.loadedAt)
-    setLoading(false)
-  }
-
-  useEffect(() => {
-    let cancelled = false
-
-    const refreshRoadmap = async () => {
-      try {
-        const snapshot = await loadPublicRoadmapSnapshot()
-        if (cancelled) {
-          return
-        }
-        applySnapshot(snapshot)
-      } catch (error) {
-        console.error('Failed to load roadmap snapshot:', error)
-        if (!cancelled) {
-          setLoadError({ message: DATABASE_UNAVAILABLE_MESSAGE })
-          setLoading(false)
-        }
-      }
-    }
-
-    void refreshRoadmap()
-
-    const intervalId = window.setInterval(() => {
-      void refreshRoadmap()
-    }, PUBLIC_ROADMAP_REFRESH_INTERVAL_MS)
-
-    return () => {
-      cancelled = true
-      window.clearInterval(intervalId)
+  const load = useCallback(async () => {
+    try {
+      const data = await roadmapApi.get()
+      setProjects(data)
+      setRefreshedAt(Date.now())
+      setError(null)
+    } catch {
+      setError('Nie udało się pobrać roadmapy. Spróbuj odświeżyć stronę.')
     }
   }, [])
 
   useEffect(() => {
-    if (!loading) {
-      return
-    }
-
-    setLoadingQuote(randomQuote())
-    const intervalId = window.setInterval(() => {
-      setLoadingQuote(randomQuote())
-    }, LOADING_QUOTE_ROTATION_MS)
-
+    void load()
+    // Poll only while the tab is visible.
+    const timer = setInterval(() => document.visibilityState === 'visible' && void load(), REFRESH_INTERVAL_MS)
+    const onVisible = () => document.visibilityState === 'visible' && void load()
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
-      window.clearInterval(intervalId)
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [loading])
+  }, [load])
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen bg-slate-950">
-        <div className="text-center">
-          <div className="w-12 h-12 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-slate-400">Loading...</p>
-          <p className="mt-2 text-xs text-slate-500">{loadingQuote}</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (loadError) {
-    return (
-      <div className="min-h-screen bg-[#0a0d12] text-slate-100 flex items-center justify-center px-4">
-        <div className="w-full max-w-xl rounded-3xl border border-red-500/20 bg-[#0f141b] p-6 text-center shadow-[0_0_0_1px_rgba(15,23,42,0.75)]">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/10 text-red-300">
-            <FaExclamationTriangle />
-          </div>
-          <h1 className="text-xl font-semibold text-white">Nie udało się wczytać danych</h1>
-          <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-300">{loadError.message}</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (projects.length === 0) {
-    return (
-      <div className="min-h-screen bg-[#0a0d12] text-slate-100 flex items-center justify-center px-4">
-        <div className="w-full max-w-xl rounded-3xl border border-slate-800/80 bg-[#0f141b] p-6 text-center shadow-[0_0_0_1px_rgba(15,23,42,0.75)]">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-white/5 text-slate-200">
-            <FaGlobe />
-          </div>
-          <h1 className="text-xl font-semibold text-white">Brak projektów</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-300">{EMPTY_PROJECTS_MESSAGE}</p>
-        </div>
-      </div>
-    )
-  }
-
-  const sidebarContent = (
-    <>
-      <div className="px-4 lg:px-6 py-4 lg:py-5 border-b border-slate-800/80">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white shadow-lg shadow-indigo-500/25">
-              <span className="text-sm font-semibold">R</span>
-            </div>
-            <div>
-              <div className="text-base font-semibold tracking-tight">Roadmap</div>
-              <div className="text-xs text-slate-400">Public view</div>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-white/[0.04] text-slate-200 lg:hidden"
-            aria-label="Close navigation"
-          >
-            ×
-          </button>
-        </div>
-        {isAuthenticated && (
-          <div className="flex gap-2 mt-4">
-            <button
-              onClick={() => {
-                navigate('/roadmap-manage')
-                setMobileMenuOpen(false)
-              }}
-              className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-sm font-medium transition"
-            >
-              <FaCogs className="w-4 h-4" />
-              <span>Admin Panel</span>
-            </button>
-            <button
-              onClick={async () => {
-                await logout()
-                navigate('/')
-                setMobileMenuOpen(false)
-              }}
-              className="flex-1 px-3 py-2 rounded-lg bg-slate-700/50 hover:bg-slate-700 text-slate-200 text-sm font-medium transition"
-            >
-              Logout
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div className="px-4 py-3 text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">Projekty</div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 space-y-2">
-        {projects.map((project) => (
-          <button
-            key={project.id}
-            onClick={() => {
-              setSelectedProject(project)
-              setMobileMenuOpen(false)
-            }}
-            className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
-              selectedProject?.id === project.id
-                ? 'border-violet-400/45 bg-violet-500/15 text-white shadow-[0_0_0_1px_rgba(139,92,246,0.18)]'
-                : 'border-transparent text-slate-300 hover:border-slate-700/80 hover:bg-white/5'
-            }`}
-          >
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-white/8 text-lg flex-shrink-0">
-              {renderProjectIcon(project.icon)}
-            </span>
-            <span className="truncate text-sm font-medium">{project.name}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-auto p-3 lg:p-4">
-        <div className="rounded-2xl border border-slate-800/80 bg-[#0f141b] p-3 lg:p-4 shadow-[0_0_0_1px_rgba(15,23,42,0.7)]">
-          <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">Nightly Release</div>
-          <div className="mt-1 text-sm font-medium text-white">{getBuildDate()}</div>
-          <div className="mt-1 text-xs leading-5 text-slate-400">Latest build deployed to the public view</div>
-        </div>
-      </div>
-    </>
+  const selected = useMemo(
+    () => projects?.find((p) => p.id === selectedId) ?? projects?.[0] ?? null,
+    [projects, selectedId],
   )
 
+  const select = (id: string) => {
+    setSelectedId(id)
+    localStorage.setItem('roadmap-selected-project', id)
+    setPickerOpen(false)
+    setTab('roadmap')
+  }
+
   return (
-    <div className="min-h-screen bg-[#0a0d12] text-slate-100 flex flex-col lg:flex-row">
-      {/* Sidebar */}
-      <aside className="hidden lg:flex w-72 flex-shrink-0 flex-col border-r border-slate-800/80 bg-[#0b1118] lg:sticky lg:top-0 lg:h-screen lg:overflow-hidden">
-        {sidebarContent}
-      </aside>
-
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-30 border-b border-line bg-bg/85 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <LogoMark size={28} />
+            <span className="text-[15px] font-semibold tracking-tight">Roadmap</span>
+          </div>
           <button
-            type="button"
-            className="absolute inset-0 bg-black/65"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-label="Close navigation backdrop"
-          />
-          <aside className="absolute inset-y-0 left-0 flex h-full w-[86vw] max-w-sm flex-col border-r border-slate-800/80 bg-[#0b1118] shadow-2xl shadow-black/60">
-            {sidebarContent}
-          </aside>
+            type="button" onClick={() => void load()} aria-label="Odśwież"
+            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink-faint hover:bg-white/5 hover:text-ink"
+          >
+            <LuRefreshCw className="h-3.5 w-3.5" />
+            {refreshedAt ? `Odświeżono ${new Date(refreshedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}` : 'Odśwież'}
+          </button>
         </div>
-      )}
+      </header>
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-4xl px-4 py-4 sm:px-6 lg:px-8 lg:py-8">
-          <div className="mb-4 flex items-start justify-between gap-3 lg:hidden">
+      <main className="mx-auto max-w-5xl px-4 pb-24 pt-6 sm:px-6 sm:pt-8">
+        {error && !projects && (
+          <Alert>
+            <div className="flex items-center justify-between gap-3">
+              <span>{error}</span>
+              <Button size="sm" variant="secondary" onClick={() => void load()}>Spróbuj ponownie</Button>
+            </div>
+          </Alert>
+        )}
+
+        {!projects && !error && <LoadingState />}
+
+        {projects && projects.length === 0 && (
+          <div className="rounded-3xl border border-line bg-surface p-10 text-center text-sm text-ink-muted">Brak opublikowanych projektów.</div>
+        )}
+
+        {projects && selected && (
+          <>
+            {/* Desktop: project tabs */}
+            <nav className="-mx-1 mb-6 hidden gap-1.5 overflow-x-auto px-1 sm:flex" aria-label="Projekty">
+              {projects.map((p) => (
+                <button
+                  key={p.id} type="button" onClick={() => select(p.id)} aria-current={p.id === selected.id}
+                  className={cn(
+                    'flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors',
+                    p.id === selected.id ? 'border-line-strong bg-surface-2 text-ink' : 'border-transparent text-ink-muted hover:bg-white/5 hover:text-ink',
+                  )}
+                >
+                  <span className="text-base text-accent-soft">{renderProjectIcon(p.icon)}</span>
+                  {p.name}
+                  {p.locked && <LuLock className="h-3.5 w-3.5 text-ink-faint" />}
+                </button>
+              ))}
+            </nav>
+
+            {/* Mobile: picker */}
             <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-white/[0.04] text-slate-100 flex-shrink-0"
-              aria-label="Open navigation"
+              type="button" onClick={() => setPickerOpen(true)}
+              className="mb-5 flex w-full items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left sm:hidden"
             >
-              <FaBars />
+              <span className="grid h-9 w-9 place-items-center rounded-xl bg-accent/10 text-accent-soft">{renderProjectIcon(selected.icon)}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[11px] uppercase tracking-wider text-ink-faint">Projekt</span>
+                <span className="block truncate text-[15px] font-medium">{selected.name}</span>
+              </span>
+              <LuChevronDown className="h-4 w-4 text-ink-faint" />
             </button>
-            <div className="flex flex-row items-center gap-2">
-              <div className="min-w-0 text-right flex-1">
-                <div className="truncate text-sm font-semibold text-white">{selectedProject?.name}</div>
-              </div>
-              <a href={primaryProjectLink} className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-white/[0.04] text-slate-100 flex-shrink-0" aria-label="GitHub project link">
-                <FaExternalLinkAlt className="text-sm" />
-              </a>
-            </div>
-          </div>
+            <BottomSheet open={pickerOpen} onClose={() => setPickerOpen(false)} title="Wybierz projekt">
+              <ul className="space-y-1">
+                {projects.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button" onClick={() => select(p.id)}
+                      className={cn('flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left', p.id === selected.id ? 'bg-white/[0.06]' : 'hover:bg-white/5')}
+                    >
+                      <span className="grid h-9 w-9 place-items-center rounded-xl bg-accent/10 text-accent-soft">{renderProjectIcon(p.icon)}</span>
+                      <span className="flex-1 truncate text-[15px]">{p.name}</span>
+                      {p.locked && <LuLock className="h-4 w-4 text-ink-faint" />}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </BottomSheet>
 
-          {/* Header */}
-          <div className="mb-6 hidden flex-col gap-4 sm:flex-row sm:items-center sm:justify-between lg:flex">
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Roadmapa</h1>
-              <p className="mt-1 text-sm text-slate-400">Śledź postęp dla tego projektu</p>
-            </div>
-            <div className="flex items-center gap-3">
-              {lastRefreshAt ? (
-                <div className="hidden rounded-xl border border-white/6 bg-white/[0.04] px-3 py-2 text-xs text-slate-400 lg:block">
-                  Odświeżono {new Date(lastRefreshAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </div>
-              ) : null}
-              <a href={primaryProjectLink} className="inline-flex w-fit items-center gap-2 rounded-xl border border-white/6 bg-white/[0.04] px-4 py-2 text-sm text-slate-300 hover:bg-white/[0.06]">
-                <span>GitHub</span>
-                <FaExternalLinkAlt className="text-sm" />
-              </a>
-            </div>
-          </div>
-
-          {/* Project Selector Mobile */}
-          
-
-          {/* Tabs */}
-          <div className="mb-6 flex items-center gap-6 border-b border-white/6 text-sm">
-            <button 
-              onClick={() => setActiveTab('roadmap')}
-              className={`relative pb-3 font-medium transition ${
-                activeTab === 'roadmap' 
-                  ? 'text-violet-300 after:absolute after:inset-x-0 after:bottom-[-1px] after:h-[2px] after:rounded-full after:bg-violet-400'
-                  : 'text-slate-400 hover:text-slate-300'
-              }`}
-            >
-              Roadmapa
-            </button>
-            <button 
-              onClick={() => setActiveTab('details')}
-              className={`relative pb-3 font-medium transition ${
-                activeTab === 'details' 
-                  ? 'text-violet-300 after:absolute after:inset-x-0 after:bottom-[-1px] after:h-[2px] after:rounded-full after:bg-violet-400'
-                  : 'text-slate-400 hover:text-slate-300'
-              }`}
-            >
-              Szczegóły
-            </button>
-          </div>
-
-          {/* Content */}
-          {selectedProject ? (
-            activeTab === 'roadmap' ? (
-              <RoadmapContent stages={selectedProjectStages} lastRefreshAt={lastRefreshAt} />
+            {selected.locked ? (
+              <UnlockCard project={selected} onUnlocked={load} />
             ) : (
-              <DetailsContent project={selectedProject} />
-            )
-          ) : (
-            <div className="flex min-h-96 items-center justify-center rounded-3xl border border-slate-800/80 bg-white/[0.03]">
-              <p className="text-slate-400">Wybierz projekt z menu</p>
-            </div>
-          )}
-        </div>
+              <ProjectSection project={selected} tab={tab} onTab={setTab} />
+            )}
+          </>
+        )}
       </main>
     </div>
   )
 }
 
-function RoadmapContent({ stages, lastRefreshAt }: { stages: Stage[]; lastRefreshAt: number }) {
-  if (stages.length === 0) {
-    return (
-      <div className="flex min-h-96 items-center justify-center rounded-3xl border border-slate-800/80 bg-white/[0.03]">
-        <p className="text-slate-400">Brak etapów dla tego projektu</p>
-      </div>
-    )
-  }
-
+function LoadingState() {
   return (
-    <div className="space-y-6 pb-10">
-
-      {/* Roadmap Timeline */}
-      <div className="space-y-4">
-        {stages.map((stage, index) => (
-          <div key={stage.id}>
-            <div className="flex gap-4">
-              {/* Timeline dot */}
-              <div className="flex flex-col items-center">
-                <div className={`grid h-12 w-12 place-items-center rounded-full text-lg font-semibold ring-1 ring-white/10 ${
-                  stage.status === 'completed' ? 'bg-green-600 text-white' :
-                  stage.status === 'in-progress' ? 'bg-amber-600 text-white' :
-                  stage.status === 'blocked' ? 'bg-orange-500 text-white' :
-                  'bg-slate-700 text-slate-400'
-                }`}>
-                  {stage.status === 'completed' ? (
-                    <FaCheckCircle />
-                  ) : stage.status === 'in-progress' ? (
-                    <FaCircle />
-                  ) : stage.status === 'blocked' ? (
-                    <FaExclamationTriangle />
-                  ) : (
-                    // fallback: show stage.icon if it's a short string/number, otherwise a generic icon
-                    (typeof stage.icon === 'string' && stage.icon.length <= 2) ? stage.icon : <FaBullseye />
-                  )}
-                </div>
-                {index < stages.length - 1 && (
-                  <div className="w-px h-12 bg-gradient-to-b from-white/25 to-white/5 my-2"></div>
-                )}
-              </div>
-
-              {/* Stage card */}
-              <div className="flex-1 pb-4">
-                <div className="rounded-2xl border-1 border-slate-800/80 bg-[#0f141b] p-4 shadow-[0_12px_28px_rgba(0,0,0,0.18)] transition hover:border-slate-700/80">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1">
-                      <h3 className="text-lg font-semibold mb-1">{stage.name}</h3>
-                      <p className="text-slate-400 text-sm mb-2">{stage.description}</p>
-                      {stage.links && stage.links.length > 0 && (
-                        <div className="mb-2">
-                          <div className="flex flex-wrap gap-2">
-                            {stage.links.map((link) => (
-                              <a
-                                key={link.id}
-                                href={link.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-800/50 text-slate-300 text-xs font-medium hover:bg-slate-700/50 transition"
-                                title={link.description || link.title}
-                              >
-                                <FaExternalLinkAlt className="text-xs" />
-                                {link.title}
-                              </a>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    <div className="ml-4 text-right">
-                      <span className={`inline-block px-3 py-1 rounded-full text-xs font-medium ${
-                        stage.status === 'completed' ? 'bg-green-900 text-green-200' :
-                        stage.status === 'in-progress' ? 'bg-amber-900 text-amber-200' :
-                        stage.status === 'blocked' ? 'bg-orange-900 text-orange-200' :
-                        'bg-slate-800 text-slate-300'
-                      }`}>
-                        {stage.status === 'completed' && 'Zakończone'}
-                        {stage.status === 'in-progress' && 'W trakcie'}
-                        {stage.status === 'blocked' && 'Zablokowane'}
-                        {stage.status === 'pending' && 'Oczekujące'}
-                      </span>
-                      {stage.status === 'in-progress' && stage.progress && (
-                        <p className="text-slate-400 text-xs mt-1">Postęp: {stage.progress}%</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Footer */}
-      <div className="flex items-center justify-center gap-2 text-slate-500 text-sm mt-12 pt-6 border-t border-white/6">
-        <FaGlobe />
-        <span>Każdy może przeglądać postępy</span>
-      </div>
-
-      <div className="mt-2 text-center text-xs text-slate-500">
-        {lastRefreshAt ? formatRefreshLabel(lastRefreshAt) : 'Zaktualizowano dane przed chwilą'}
-      </div>
+    <div className="space-y-4" aria-busy>
+      <Skeleton className="h-10 w-64" />
+      <Skeleton className="h-32 w-full" />
+      <Skeleton className="h-24 w-full" />
+      <Skeleton className="h-24 w-full" />
     </div>
   )
 }
 
-function DetailsContent({ project }: { project: Project }) {
-  const getStatusLabel = (status: string) => {
-    switch (status) {
-      case 'active':
-        return { label: 'Aktywny', color: 'text-green-400 bg-green-900/30' }
-      case 'completed':
-        return { label: 'Ukończony', color: 'text-blue-400 bg-blue-900/30' }
-      case 'archived':
-        return { label: 'Zarchiwizowany', color: 'text-slate-400 bg-slate-800/30' }
-      default:
-        return { label: 'Nieznany', color: 'text-slate-400 bg-slate-800/30' }
+function UnlockCard({ project, onUnlocked }: { project: RoadmapProject; onUnlocked: () => Promise<void> }) {
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const { token, expiresInSeconds } = await roadmapApi.unlock(project.id, password)
+      setProjectAccess(project.id, token, expiresInSeconds)
+      setPassword('')
+      await onUnlocked()
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Nie udało się odblokować projektu.'))
+    } finally {
+      setBusy(false)
     }
   }
-
-  const getPriorityLabel = (priority: string) => {
-    switch (priority) {
-      case 'high':
-        return { label: 'Wysoki', color: 'text-red-400 bg-red-900/30' }
-      case 'medium':
-        return { label: 'Średni', color: 'text-yellow-400 bg-yellow-900/30' }
-      case 'low':
-        return { label: 'Niski', color: 'text-green-400 bg-green-900/30' }
-      default:
-        return { label: 'Nieznany', color: 'text-slate-400 bg-slate-800/30' }
-    }
-  }
-
-  const statusStyle = getStatusLabel(project.status)
-  const priorityStyle = getPriorityLabel(project.priority)
 
   return (
-    <div className="space-y-6 pb-10">
-      <section className="rounded-3xl bg-[#0f141b] p-6 shadow-[0_0_0_1px_rgba(15,23,42,0.75)] lg:p-8">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="max-w-2xl">
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/5 px-3 py-1 text-xs font-medium text-slate-300">
-              <FaFileAlt />
-              <span>Opis projektu</span>
-            </div>
-            <h3 className="text-2xl font-semibold tracking-tight text-white">{project.name}</h3>
-            <p className="mt-3 text-sm leading-6 text-slate-300 lg:text-base">{project.description}</p>
-          </div>
+    <form onSubmit={submit} className="mx-auto max-w-sm rounded-3xl border border-line bg-surface p-7 text-center">
+      <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-amber-soft/10 text-amber-soft"><LuLock className="h-5 w-5" /></span>
+      <h2 className="mt-4 text-lg font-semibold tracking-tight">{project.name}</h2>
+      <p className="mt-1 text-sm text-ink-muted">Ten projekt jest chroniony hasłem.</p>
+      <div className="mt-5 space-y-3 text-left">
+        <Field label="Hasło do projektu">
+          {(id) => <Input id={id} type="password" autoFocus autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />}
+        </Field>
+        {error && <Alert>{error}</Alert>}
+        <Button type="submit" className="w-full" loading={busy} disabled={!password}>Odblokuj</Button>
+      </div>
+    </form>
+  )
+}
 
-          <div className={`inline-flex w-fit items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium ${statusStyle.color}`}>
-            <FaCheckCircle />
-            <span>{statusStyle.label}</span>
+function ProjectSection({ project, tab, onTab }: { project: RoadmapProject; tab: 'roadmap' | 'details'; onTab: (t: 'roadmap' | 'details') => void }) {
+  const status = PROJECT_STATUS[project.status]
+  const stages = project.stages
+  const done = stages.filter((s) => s.status === 'completed')
+  const doneCount = done.length
+  const percent = stages.length ? Math.round((doneCount / stages.length) * 100) : project.progress
+
+  return (
+    <div className="animate-fade-in">
+      <section className="rounded-3xl border border-line bg-surface p-5 sm:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 max-w-2xl">
+            <h1 className="text-[26px] font-semibold tracking-tight">{project.name}</h1>
+            <p className="mt-2 text-[15px] leading-relaxed text-ink-muted">{project.description}</p>
           </div>
+          <div className="flex items-center gap-2">
+            <span className={cn('rounded-full px-2.5 py-1 text-xs font-medium', status.tone === 'lime' ? 'bg-lime/10 text-lime' : status.tone === 'blue' ? 'bg-accent/10 text-accent-soft' : 'bg-white/5 text-ink-muted')}>{status.label}</span>
+            {project.projectLinkUrl && (
+              <a href={project.projectLinkUrl} target="_blank" rel="noopener noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-line-strong px-3 text-[13px] font-medium text-ink hover:bg-white/5">
+                Repozytorium<LuExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
+        </div>
+        <div className="mt-6 flex items-center gap-4">
+          <ProgressBar value={percent} className="flex-1" />
+          <span className="text-sm tabular-nums text-ink-muted"><span className="font-semibold text-ink">{doneCount}</span> / {stages.length} etapów</span>
         </div>
       </section>
 
-      <div className="grid gap-4 xl:grid-cols-5">
-        <div className="space-y-4 xl:col-span-3">
-          <section className="rounded-3xl bg-[#0f141b] p-5 shadow-[0_0_0_1px_rgba(15,23,42,0.75)] lg:p-6">
-            <div className="mb-4 flex items-center gap-3">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-slate-200">
-                <FaChartBar />
-              </span>
-              <div>
-                <div className="text-sm font-medium text-white">Postęp ogólny</div>
-                <div className="text-xs text-slate-500">Aktualny stan projektu</div>
-              </div>
-            </div>
+      <div className="mb-5 mt-6 flex gap-5 border-b border-line text-sm">
+        {([['roadmap', 'Roadmapa'], ['details', 'Szczegóły']] as const).map(([key, label]) => (
+          <button key={key} type="button" onClick={() => onTab(key)}
+            className={cn('-mb-px border-b-2 pb-3 font-medium transition-colors', tab === key ? 'border-accent text-ink' : 'border-transparent text-ink-muted hover:text-ink')}>
+            {label}
+          </button>
+        ))}
+      </div>
 
-            <div className="flex items-end justify-between gap-4">
-              <div>
-                <div className="text-4xl font-semibold tracking-tight text-white">{project.progress}%</div>
-                <p className="mt-1 text-sm text-slate-400">Wykonane względem planu</p>
-              </div>
-              <div className="rounded-2xl bg-white/5 px-3 py-2 text-xs text-slate-400">
-                Start: {new Date(project.startDate).toLocaleDateString('pl-PL')}
-              </div>
-            </div>
+      {tab === 'roadmap' ? <Timeline stages={stages} /> : <Details project={project} />}
+    </div>
+  )
+}
 
-            <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-500 transition-all"
-                style={{ width: `${project.progress}%` }}
-              />
-            </div>
-          </section>
+function Timeline({ stages }: { stages: RoadmapProject['stages'] }) {
+  const [showDone, setShowDone] = useState(false)
+  if (stages.length === 0) {
+    return <div className="rounded-3xl border border-line bg-surface p-10 text-center text-sm text-ink-muted">Brak etapów dla tego projektu.</div>
+  }
 
-          <section className="rounded-3xl bg-[#0f141b] p-5 shadow-[0_0_0_1px_rgba(15,23,42,0.75)] lg:p-6">
-            <div className="mb-4 flex items-center gap-3">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-slate-200">
-                {renderProjectIcon(project.icon)}
-              </span>
-              <div>
-                <div className="text-sm font-medium text-white">Technologie</div>
-                <div className="text-xs text-slate-500">Stos używany w projekcie</div>
-              </div>
-            </div>
+  const done = stages.filter((s) => s.status === 'completed')
+  const visible = showDone ? stages : stages.filter((s) => s.status !== 'completed')
 
-            {project.technologies && project.technologies.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {project.technologies.map((tech) => (
-                  <span
-                    key={tech}
-                    className="rounded-full border border-slate-800/80 bg-white/5 px-3 py-1 text-xs font-medium text-slate-300"
-                  >
-                    {tech}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-slate-400">Brak przypisanych technologii.</p>
-            )}
-          </section>
-
-          {project.goals && project.goals.length > 0 && (
-            <section className="rounded-3xl bg-[#0f141b] p-5 shadow-[0_0_0_1px_rgba(15,23,42,0.75)] lg:p-6">
-              <div className="mb-4 flex items-center gap-3">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-slate-200">
-                  <FaBullseye />
-                </span>
-                <div>
-                  <div className="text-sm font-medium text-white">Cele projektu</div>
-                  <div className="text-xs text-slate-500">Najważniejsze założenia</div>
+  return (
+    <div>
+      {done.length > 0 && (
+        <button type="button" onClick={() => setShowDone((v) => !v)}
+          className="mb-3 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-muted hover:bg-white/5 hover:text-ink">
+          {showDone ? <LuChevronDown className="h-4 w-4" /> : <LuChevronRight className="h-4 w-4" />}
+          <span className="text-lime">{done.length}</span> {done.length === 1 ? 'zakończony etap' : 'zakończone etapy'}
+          <span className="ml-auto text-xs text-ink-faint">{showDone ? 'Ukryj' : 'Pokaż'}</span>
+        </button>
+      )}
+      <ol className="space-y-3">
+        {visible.map((stage) => {
+          const index = stages.indexOf(stage)
+          const active = stage.status === 'in-progress'
+          return (
+            <li key={stage.id} className={cn('flex gap-3.5 rounded-2xl border bg-surface p-4 sm:p-5', active ? 'border-accent/35' : 'border-line')}>
+              <StageMarker stage={stage} index={index} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <h3 className="text-[16px] font-semibold tracking-tight">{stage.name}</h3>
+                  <StatusBadge status={stage.status} />
                 </div>
+                {stage.description && <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{stage.description}</p>}
+                {active && typeof stage.progress === 'number' && stage.progress > 0 && (
+                  <div className="mt-3 flex items-center gap-3">
+                    <ProgressBar value={stage.progress} className="flex-1" />
+                    <span className="text-xs tabular-nums text-ink-muted">{stage.progress}%</span>
+                  </div>
+                )}
+                <StageLinks links={stage.links} />
               </div>
+            </li>
+          )
+        })}
+      </ol>
+    </div>
+  )
+}
 
-              <ul className="grid gap-3">
-                {project.goals.map((goal, index) => (
-                  <li key={index} className="flex items-start gap-3 rounded-2xl bg-white/[0.02] p-3 text-slate-300">
-                    <span className="mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-slate-800 text-[11px] font-semibold text-slate-300">
-                      {index + 1}
-                    </span>
-                    <span className="leading-6">{goal}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </div>
-
-        <aside className="grid gap-4 xl:col-span-2">
-          <section className="rounded-3xl bg-[#0f141b] p-5 shadow-[0_0_0_1px_rgba(15,23,42,0.75)] lg:p-6">
-            <div className="mb-4 flex items-center gap-3">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-slate-200">
-                <FaClock />
-              </span>
-              <div>
-                <div className="text-sm font-medium text-white">Ostatnia aktualizacja</div>
-                <div className="text-xs text-slate-500">Kiedy projekt był ostatnio zmieniany</div>
-              </div>
-            </div>
-            <div className="rounded-2xl bg-white/[0.03] p-4">
-              <div className="text-xl font-semibold text-white">{new Date(project.lastUpdate).toLocaleDateString('pl-PL')}</div>
-              <p className="mt-1 text-sm text-slate-400">
-                {new Date(project.lastUpdate).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}
-              </p>
-            </div>
-          </section>
-
-          <section className="rounded-3xl bg-[#0f141b] p-5 shadow-[0_0_0_1px_rgba(15,23,42,0.75)] lg:p-6">
-            <div className="mb-4 flex items-center gap-3">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-slate-200">
-                <FaUsers />
-              </span>
-              <div>
-                <div className="text-sm font-medium text-white">Zespół</div>
-                <div className="text-xs text-slate-500">Liczba osób w projekcie</div>
-              </div>
-            </div>
-            <div className="rounded-2xl bg-white/[0.03] p-4">
-              <div className="text-3xl font-semibold tracking-tight text-white">{project.teamSize}</div>
-              <p className="mt-1 text-sm text-slate-400">członków zespołu</p>
-            </div>
-          </section>
-
-          <section className="rounded-3xl bg-[#0f141b] p-5 shadow-[0_0_0_1px_rgba(15,23,42,0.75)] lg:p-6">
-            <div className="mb-4 flex items-center gap-3">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-slate-200">
-                <FaBolt />
-              </span>
-              <div>
-                <div className="text-sm font-medium text-white">Priorytet</div>
-                <div className="text-xs text-slate-500">Jak pilny jest ten projekt</div>
-              </div>
-            </div>
-            <div className={`inline-flex rounded-full px-3 py-1.5 text-sm font-medium ${priorityStyle.color}`}>
-              {priorityStyle.label}
-            </div>
-          </section>
-        </aside>
-      </div>
-
-      <div className="flex items-center justify-center gap-2 pt-6 text-sm text-slate-500">
-        <FaGlobe />
-        <span>Każdy może przeglądać postępy</span>
-      </div>
+function Details({ project }: { project: RoadmapProject }) {
+  const facts: Array<[string, string]> = [
+    ['Start', project.startDate ? new Date(project.startDate).toLocaleDateString('pl-PL') : '—'],
+    ['Priorytet', PRIORITY_LABEL[project.priority] || '—'],
+    ['Zespół', project.teamSize ? `${project.teamSize} os.` : '—'],
+    ['Ostatnia zmiana', project.updatedAt ? new Date(project.updatedAt).toLocaleDateString('pl-PL') : '—'],
+  ]
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      <section className="rounded-3xl border border-line bg-surface p-5 md:col-span-2">
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          {facts.map(([k, v]) => (
+            <div key={k}><dt className="text-xs text-ink-faint">{k}</dt><dd className="mt-1 text-[15px] font-medium">{v}</dd></div>
+          ))}
+        </dl>
+      </section>
+      <section className="rounded-3xl border border-line bg-surface p-5">
+        <h3 className="mb-3 text-sm font-medium text-ink-muted">Technologie</h3>
+        {project.technologies?.length ? (
+          <div className="flex flex-wrap gap-2">
+            {project.technologies.map((t) => <span key={t} className="rounded-lg border border-line-strong bg-field px-2.5 py-1 text-xs font-medium text-accent-soft">{t}</span>)}
+          </div>
+        ) : <p className="text-sm text-ink-faint">Brak danych.</p>}
+      </section>
+      <section className="rounded-3xl border border-line bg-surface p-5">
+        <h3 className="mb-3 text-sm font-medium text-ink-muted">Cele</h3>
+        {project.goals?.length ? (
+          <ul className="space-y-2 text-sm">
+            {project.goals.map((g) => <li key={g} className="flex gap-2.5"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-lime" />{g}</li>)}
+          </ul>
+        ) : <p className="text-sm text-ink-faint">Brak danych.</p>}
+      </section>
     </div>
   )
 }

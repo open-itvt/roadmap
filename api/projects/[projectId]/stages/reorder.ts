@@ -1,7 +1,5 @@
-import {
-  reorderStages,
-  getProjectById,
-} from '../../_shared.js'
+import { reorderStages, getProjectById } from '../../_shared.js'
+import { requireRole } from '../../../_auth.js'
 
 export default async function handler(req: any, res: any) {
   const { projectId } = req.query
@@ -16,6 +14,8 @@ export default async function handler(req: any, res: any) {
     return
   }
 
+  if (!(await requireRole(req, res, 'moderator'))) return
+
   try {
     const project = await getProjectById(String(projectId))
     if (!project) {
@@ -23,7 +23,13 @@ export default async function handler(req: any, res: any) {
       return
     }
 
-    const reordered = await reorderStages(String(projectId), req.body.stageIds)
+    const stageIds = req.body?.stageIds
+    if (!Array.isArray(stageIds) || stageIds.some((id: unknown) => typeof id !== 'string')) {
+      res.status(400).json({ error: 'stageIds must be an array of strings' })
+      return
+    }
+
+    const reordered = await reorderStages(String(projectId), stageIds)
     res.status(200).json({ success: true, data: reordered })
   } catch (error) {
     console.error('api/projects/[projectId]/stages/reorder error:', error)

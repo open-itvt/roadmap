@@ -1,5 +1,5 @@
 import apiClient from './client'
-import type { ApiResponse, Project, Stage, ProjectCreatePayload, StageCreatePayload, Link } from '@/types'
+import type { ApiResponse, Project, Stage, ProjectCreatePayload, StageCreatePayload, Link, RoadmapProject, StageNote } from '@/types'
 
 // Projects API
 export const projectsApi = {
@@ -13,12 +13,15 @@ export const projectsApi = {
     return data.data!
   },
 
-  create: async (project: ProjectCreatePayload): Promise<Project> => {
+  create: async (project: Partial<ProjectCreatePayload> & { name: string; description: string; password?: string }): Promise<Project> => {
     const { data } = await apiClient.post<ApiResponse<Project>>('/api/projects', project)
     return data.data!
   },
 
-  update: async (id: string, project: Partial<Project>): Promise<Project> => {
+  update: async (
+    id: string,
+    project: Partial<Project> & { password?: string; revokeAccess?: boolean },
+  ): Promise<Project> => {
     const { data } = await apiClient.put<ApiResponse<Project>>(`/api/projects/${id}`, project)
     return data.data!
   },
@@ -55,9 +58,33 @@ export const stagesApi = {
   },
 }
 
-export const initApi = {
-  initialize: async (): Promise<void> => {
-    await apiClient.post('/api/init', {})
+// One request for everything the current visitor may see (public page and admin panel).
+export const roadmapApi = {
+  get: async (): Promise<RoadmapProject[]> => {
+    const { data } = await apiClient.get<ApiResponse<RoadmapProject[]>>('/api/roadmap')
+    return data.data || []
+  },
+
+  unlock: async (projectId: string, password: string): Promise<{ token: string; expiresInSeconds: number }> => {
+    const { data } = await apiClient.post<ApiResponse<{ token: string; expiresInSeconds: number }>>(
+      `/api/projects/${projectId}/unlock`,
+      { password },
+    )
+    return data.data!
+  },
+}
+
+export const notesApi = {
+  add: async (projectId: string, stageId: string, text: string, scope: StageNote['scope']): Promise<Stage> => {
+    const { data } = await apiClient.post<ApiResponse<Stage>>(`/api/projects/${projectId}/stages/${stageId}/notes`, { text, scope })
+    return data.data!
+  },
+
+  remove: async (projectId: string, stageId: string, noteId: string): Promise<Stage> => {
+    const { data } = await apiClient.delete<ApiResponse<Stage>>(`/api/projects/${projectId}/stages/${stageId}/notes`, {
+      params: { noteId },
+    })
+    return data.data!
   },
 }
 

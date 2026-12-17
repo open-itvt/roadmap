@@ -63,8 +63,9 @@ export async function duplicateProjectWithRelations(
     const newStageId = uuid()
     stageIdMap.set(stage.id, newStageId)
 
+    const { notes: _notes, ...stageWithoutNotes } = stage
     return {
-      ...stage,
+      ...stageWithoutNotes,
       id: newStageId,
       projectId: createdProject.id,
       order: index + 1,
@@ -115,7 +116,11 @@ export async function deleteProject(id: string): Promise<boolean> {
   const filtered = projects.filter((p) => p.id !== id)
   if (filtered.length === projects.length) return false
   await saveProjectsToRedis(filtered)
+  const stageIds = new Set((await getStagesFromRedis()).filter((s) => s.projectId === id).map((s) => s.id))
   await deleteProjectStages(id)
+  if (stageIds.size) {
+    await saveLinksToRedis((await getLinksFromRedis()).filter((l) => !stageIds.has(l.stageId)))
+  }
   return true
 }
 

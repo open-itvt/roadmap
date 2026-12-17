@@ -1,9 +1,6 @@
-import {
-  getStageById,
-  updateStage,
-  deleteStage,
-  getProjectById,
-} from '../../../_shared.js'
+import { getStageById, updateStage, deleteStage, getProjectById } from '../../../_shared.js'
+import { requireRole } from '../../../../_auth.js'
+import { accessLevel, getViewer, pickStageInput, serializeStage } from '../../../_access.js'
 
 export default async function handler(req: any, res: any) {
   const { projectId, stageId } = req.query
@@ -15,7 +12,8 @@ export default async function handler(req: any, res: any) {
 
   try {
     const project = await getProjectById(String(projectId))
-    if (!project) {
+    const viewer = await getViewer(req)
+    if (!project || accessLevel(viewer, project) === 'none') {
       res.status(404).json({ error: 'Project not found' })
       return
     }
@@ -27,17 +25,24 @@ export default async function handler(req: any, res: any) {
     }
 
     if (req.method === 'GET') {
-      res.status(200).json({ success: true, data: stage })
+      if (accessLevel(viewer, project) !== 'full') {
+        res.status(403).json({ error: 'Project is password protected' })
+        return
+      }
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(200).json({ success: true, data: serializeStage(viewer, stage) })
       return
     }
 
+    if (!(await requireRole(req, res, 'moderator'))) return
+
     if (req.method === 'PUT') {
-      const updated = await updateStage(String(stageId), req.body)
+      const updated = await updateStage(String(stageId), pickStageInput(req.body || {}))
       if (!updated) {
         res.status(404).json({ error: 'Stage not found' })
         return
       }
-      res.status(200).json({ success: true, data: updated })
+      res.status(200).json({ success: true, data: serializeStage(viewer, updated) })
       return
     }
 
@@ -46,7 +51,6 @@ export default async function handler(req: any, res: any) {
         res.status(423).json({ error: 'Project is locked' })
         return
       }
-
       const deleted = await deleteStage(String(stageId))
       if (!deleted) {
         res.status(404).json({ error: 'Stage not found' })

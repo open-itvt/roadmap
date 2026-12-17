@@ -1,4 +1,6 @@
 import { getLinksByStageId, createLink, getStageById, getProjectById } from '../../../../_shared.js'
+import { requireRole } from '../../../../../_auth.js'
+import { accessLevel, getViewer, isSafeUrl } from '../../../../_access.js'
 
 export default async function handler(req: any, res: any) {
   const { projectId, stageId } = req.query
@@ -10,7 +12,8 @@ export default async function handler(req: any, res: any) {
 
   try {
     const project = await getProjectById(String(projectId))
-    if (!project) {
+    const viewer = await getViewer(req)
+    if (!project || accessLevel(viewer, project) === 'none') {
       res.status(404).json({ error: 'Project not found' })
       return
     }
@@ -22,23 +25,31 @@ export default async function handler(req: any, res: any) {
     }
 
     if (req.method === 'GET') {
-      const links = await getLinksByStageId(String(stageId))
-      res.status(200).json({ success: true, data: links })
+      if (accessLevel(viewer, project) !== 'full') {
+        res.status(403).json({ error: 'Project is password protected' })
+        return
+      }
+      res.status(200).json({ success: true, data: await getLinksByStageId(String(stageId)) })
       return
     }
 
     if (req.method === 'POST') {
-      const { url, title, description, type } = req.body
+      if (!(await requireRole(req, res, 'moderator'))) return
+      const { url, title, description, type } = req.body || {}
       if (!url || !title) {
         res.status(400).json({ error: 'url and title are required' })
+        return
+      }
+      if (!isSafeUrl(url)) {
+        res.status(400).json({ error: 'Invalid url' })
         return
       }
 
       const newLink = await createLink(String(stageId), {
         url,
-        title,
-        description: description || '',
-        type: type || 'other',
+        title: String(title),
+        description: description ? String(description) : '',
+        type: ['github', 'demo', 'docs', 'other'].includes(type) ? type : 'other',
       })
       res.status(201).json({ success: true, data: newLink })
       return

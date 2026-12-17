@@ -14,6 +14,10 @@
       "use": "@vercel/node"
     },
     {
+      "src": "api/roadmap.ts",
+      "use": "@vercel/node"
+    },
+    {
       "src": "api/projects/index.ts",
       "use": "@vercel/node"
     },
@@ -26,11 +30,19 @@
       "use": "@vercel/node"
     },
     {
+      "src": "api/projects/*/unlock.ts",
+      "use": "@vercel/node"
+    },
+    {
       "src": "api/projects/*/stages/reorder.ts",
       "use": "@vercel/node"
     },
     {
       "src": "api/projects/*/stages/*/index.ts",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "api/projects/*/stages/*/notes.ts",
       "use": "@vercel/node"
     },
     {
@@ -51,16 +63,16 @@
   ],
   "routes": [
     {
-      "src": "^/api/auth/bypass-tmp$",
-      "dest": "/api/auth/bypass-tmp.ts"
-    },
-    {
       "src": "^/api/auth(?:/(.*))?$",
       "dest": "/api/auth/[...path].ts?path=$1"
     },
     {
       "src": "^/api/admin(?:/(.*))?$",
       "dest": "/api/admin/[...path].ts?path=$1"
+    },
+    {
+      "src": "^/api/roadmap$",
+      "dest": "/api/roadmap.ts"
     },
     {
       "src": "^/api/check-cache$",
@@ -71,12 +83,20 @@
       "dest": "/api/projects/index.ts"
     },
     {
+      "src": "^/api/projects/([^/]+)/unlock$",
+      "dest": "/api/projects/[projectId]/unlock.ts?projectId=$1"
+    },
+    {
       "src": "^/api/projects/([^/]+)/stages/reorder$",
       "dest": "/api/projects/[projectId]/stages/reorder.ts?projectId=$1"
     },
     {
       "src": "^/api/projects/([^/]+)/stages/([^/]+)/links/([^/]+)$",
       "dest": "/api/projects/[projectId]/stages/[stageId]/links/[linkId].ts?projectId=$1&stageId=$2&linkId=$3"
+    },
+    {
+      "src": "^/api/projects/([^/]+)/stages/([^/]+)/notes$",
+      "dest": "/api/projects/[projectId]/stages/[stageId]/notes.ts?projectId=$1&stageId=$2"
     },
     {
       "src": "^/api/projects/([^/]+)/stages/([^/]+)/links$",

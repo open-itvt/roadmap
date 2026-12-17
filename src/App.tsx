@@ -1,77 +1,42 @@
+import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
-import { ReactNode } from 'react'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { ProtectedRoute } from '@/components/ProtectedRoute'
-import { PublicView } from '@/pages/PublicView'
-import { LoginPage } from '@/pages/LoginPage'
-import { SetupPage } from '@/pages/SetupPage'
-import { AdminPanelScreen } from '@/pages/AdminPanelScreen'
-import { DevBypassPage } from '@/pages/DevBypassPage'
-import { DemoPage } from '@/pages/DemoPage'
+import { FullPageSpinner } from '@/components/ui'
+
+const PublicView = lazy(() => import('@/pages/PublicView').then((m) => ({ default: m.PublicView })))
+const LoginPage = lazy(() => import('@/pages/LoginPage').then((m) => ({ default: m.LoginPage })))
+const SetupPage = lazy(() => import('@/pages/SetupPage').then((m) => ({ default: m.SetupPage })))
+const AdminPanelScreen = lazy(() => import('@/pages/AdminPanelScreen').then((m) => ({ default: m.AdminPanelScreen })))
 
 function SetupRoute({ children }: { children: ReactNode }) {
-  const { adminExists, loading } = useAuth()
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen bg-slate-950">
-        <div className="text-center">
-          <div className="w-12 h-12 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-slate-400">Loading...</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (adminExists) {
-    return <Navigate to="/auth/login" replace />
-  }
-
+  const { adminExists, isAuthenticated, loading } = useAuth()
+  if (loading) return <FullPageSpinner />
+  // A freshly created admin stays on the setup page to save the recovery codes.
+  if (adminExists && !isAuthenticated) return <Navigate to="/auth/login" replace />
   return <>{children}</>
-}
-
-function HomeRoute() {
-  const { loading } = useAuth()
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen bg-slate-950">
-        <div className="text-center">
-          <div className="w-12 h-12 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-slate-400">Loading...</p>
-        </div>
-      </div>
-    )
-  }
-
-  return <PublicView />
 }
 
 function App() {
   return (
     <Router>
       <AuthProvider>
-        <Routes>
-          {/* Public routes */}
-          <Route path="/" element={<HomeRoute />} />
-          <Route path="/auth/login" element={<LoginPage />} />
-          <Route path="/auth/bypass-tmp" element={<DevBypassPage />} />
-          <Route path="/demo" element={<DemoPage />} />
-          <Route path="/auth/setup/*" element={<SetupRoute><SetupPage /></SetupRoute>} />
-
-          {/* Protected routes */}
-          <Route
-            path="/roadmap-manage"
-            element={
-              <ProtectedRoute requireSetup={true}>
-                <AdminPanelScreen />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Catch all */}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <Suspense fallback={<FullPageSpinner />}>
+          <Routes>
+            <Route path="/" element={<PublicView />} />
+            <Route path="/auth/login" element={<LoginPage />} />
+            <Route path="/auth/setup/*" element={<SetupRoute><SetupPage /></SetupRoute>} />
+            <Route
+              path="/roadmap-manage"
+              element={
+                <ProtectedRoute>
+                  <AdminPanelScreen />
+                </ProtectedRoute>
+              }
+            />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
       </AuthProvider>
     </Router>
   )

@@ -1,4 +1,6 @@
 import { updateLink, deleteLink, getLinksFromRedis, getStageById, getProjectById } from '../../../../_shared.js'
+import { isSafeUrl } from '../../../../_access.js'
+import { requireRole } from '../../../../../_auth.js'
 
 export default async function handler(req: any, res: any) {
   const { projectId, stageId, linkId } = req.query
@@ -7,6 +9,8 @@ export default async function handler(req: any, res: any) {
     res.status(400).json({ error: 'Project ID, Stage ID and Link ID are required' })
     return
   }
+
+  if (!(await requireRole(req, res, 'moderator'))) return
 
   try {
     // Check if project exists
@@ -32,7 +36,14 @@ export default async function handler(req: any, res: any) {
     }
 
     if (req.method === 'PUT') {
-      const updated = await updateLink(String(linkId), req.body)
+      const b = req.body || {}
+      if (b.url !== undefined && !isSafeUrl(b.url)) {
+        res.status(400).json({ error: 'Invalid url' })
+        return
+      }
+      const patch: any = {}
+      for (const k of ['url', 'title', 'description', 'type']) if (b[k] !== undefined) patch[k] = b[k]
+      const updated = await updateLink(String(linkId), patch)
       if (!updated) {
         res.status(404).json({ error: 'Link not found' })
         return

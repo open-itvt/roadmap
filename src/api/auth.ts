@@ -1,171 +1,122 @@
+import { startAuthentication, startRegistration, browserSupportsWebAuthn } from '@simplewebauthn/browser'
 import apiClient from './client'
-import type { ApiResponse } from '@/types'
+import type { ApiResponse, AuthState, Role } from '@/types'
 
-export interface InitAuthRequest {
+function unwrap<T>(body: ApiResponse<T>): T {
+  if (body.data !== undefined) return body.data
+  if (body.success) return body as unknown as T
+  throw new Error(body.error || 'Invalid response from API')
+}
+
+async function post<T = { success: boolean }>(url: string, payload: unknown = {}): Promise<T> {
+  const { data } = await apiClient.post<ApiResponse<T>>(url, payload)
+  return unwrap(data)
+}
+
+/** Human-readable message for an axios error from our API. */
+export function apiErrorMessage(error: unknown, fallback = 'Coś poszło nie tak. Spróbuj ponownie.'): string {
+  const e = error as { response?: { data?: { error?: string } }; message?: string }
+  return e?.response?.data?.error || fallback
+}
+
+export interface SecurityInfo {
   username: string
+  totp: { enabled: boolean }
+  passkeys: Array<{ id: string; name: string; createdAt: number; lastUsedAt: number | null }>
+  recoveryCodesLeft: number
+  sessions: Array<{ id: string; createdAt: number; userAgent: string; method: string | null; current: boolean }>
 }
 
-export interface InitAuthResponse {
-  sessionId: string
-  qrCode: string
-}
+export type LoginMethod = 'totp' | 'recovery'
 
-export interface VerifyTotpRequest {
-  sessionId: string
-  totpCode: string
-}
+export type PasswordLoginResult =
+  | { mustChangePassword?: false; mfaToken: string; methods: LoginMethod[] }
+  | { mustChangePassword: true; enrollToken: string }
 
-export interface SetPasswordRequest {
-  sessionId: string
-  password: string
-}
-
-export interface LoginRequest {
+export interface ManagedUser {
   username: string
-  password: string
-  totpCode: string
-}
-
-export interface LoginResponse {
-  sessionToken: string
-  adminId: string
-}
-
-export interface BypassTmpResponse extends LoginResponse {
-  warning?: string
-}
-
-function unwrapResponse<T>(data: ApiResponse<T>): T {
-  if (data.data !== undefined) {
-    return data.data
-  }
-
-  if (data.success && typeof data === 'object' && data !== null) {
-    return data as unknown as T
-  }
-
-  throw new Error(data.error || 'Invalid response from API')
-}
-
-export interface WebAuthnStartResponse {
-  sessionId: string
-  challenge: string
-  timeout: number
-  userVerification: string
-  attestation: string
-}
-
-export interface WebAuthnVerifyRequest {
-  sessionId: string
-  response: unknown // Credential response from browser
+  role: Role
+  createdAt: number
+  pendingFirstLogin: boolean
+  totp: boolean
+  passkeys: number
 }
 
 export const authApi = {
-  // First-time setup: Initialize 2FA
-  initAuth: async (username: string): Promise<InitAuthResponse> => {
-    const { data } = await apiClient.post<ApiResponse<InitAuthResponse>>('/api/auth/init', { username })
-    return unwrapResponse<InitAuthResponse>(data)
+  passkeysSupported: () => browserSupportsWebAuthn(),
+
+  // ---- first-admin setup
+  initAuth: (username: string, setupToken?: string) =>
+    post<{ sessionId: string; qrCode: string; secret: string }>('/api/auth/init', { username, setupToken }),
+  verifyTotp: (sessionId: string, totpCode: string) => post('/api/auth/verify-totp', { sessionId, totpCode }),
+  setPassword: (sessionId: string, password: string) =>
+    post<{ sessionToken: string; adminId: string; recoveryCodes: string[] }>('/api/auth/set-password', { sessionId, password }),
+
+  // ---- login
+  loginPassword: (username: string, password: string) =>
+    post<PasswordLoginResult>('/api/auth/login/password', { username, password }),
+  enrollStart: (enrollToken: string) =>
+    post<{ qrCode: string; secret: string; username: string }>('/api/auth/login/enroll/start', { enrollToken }),
+  enrollComplete: (enrollToken: string, newPassword: string, code: string) =>
+    post<{ sessionToken: string; adminId: string; recoveryCodes: string[] }>('/api/auth/login/enroll/complete', { enrollToken, newPassword, code }),
+  loginTotp: (mfaToken: string, code: string) =>
+    post<{ sessionToken: string; adminId: string }>('/api/auth/login/totp', { mfaToken, code }),
+  loginRecovery: (mfaToken: string, code: string) =>
+    post<{ sessionToken: string; adminId: string; recoveryCodesLeft: number }>('/api/auth/login/recovery', { mfaToken, code }),
+
+  loginWithPasskey: async (): Promise<{ sessionToken: string; adminId: string }> => {
+    const { sessionId, options } = await post<{ sessionId: string; options: Parameters<typeof startAuthentication>[0] }>('/api/auth/webauthn/auth/start')
+    const response = await startAuthentication(options)
+    return post('/api/auth/webauthn/auth/complete', { sessionId, response })
   },
 
-  // First-time setup: Verify TOTP code
-  verifyTotp: async (sessionId: string, totpCode: string): Promise<{ success: boolean }> => {
-    const { data } = await apiClient.post<ApiResponse<{ success: boolean }>>('/api/auth/verify-totp', {
-      sessionId,
-      totpCode,
-    })
-    return unwrapResponse<{ success: boolean }>(data)
-  },
-
-  // First-time setup: Set password
-  setPassword: async (sessionId: string, password: string): Promise<{ success: boolean }> => {
-    const { data } = await apiClient.post<ApiResponse<{ success: boolean }>>('/api/auth/set-password', {
-      sessionId,
-      password,
-    })
-    return unwrapResponse<{ success: boolean }>(data)
-  },
-
-  // Subsequent logins
-  login: async (username: string, password: string, totpCode: string): Promise<LoginResponse> => {
-    const { data } = await apiClient.post<ApiResponse<LoginResponse>>('/api/auth/login', {
-      username,
-      password,
-      totpCode,
-    })
-    const payload = unwrapResponse<LoginResponse>(data)
-    if (!payload?.sessionToken) {
-      throw new Error('Login response missing session token')
-    }
-    return payload
-  },
-
-  // Development-only temporary bypass login
-  bypassTmp: async (username: string, password: string): Promise<BypassTmpResponse> => {
-    const { data } = await apiClient.post<ApiResponse<BypassTmpResponse>>('/api/auth/bypass-tmp', {
-      username,
-      password,
-    })
-    const payload = unwrapResponse<BypassTmpResponse>(data)
-    if (!payload?.sessionToken) {
-      throw new Error('Bypass login response missing session token')
-    }
-    return payload
-  },
-
-  // Logout
   logout: async (): Promise<void> => {
-    await apiClient.post('/api/auth/logout')
-    localStorage.removeItem('sessionToken')
+    try {
+      await apiClient.post('/api/auth/logout')
+    } finally {
+      localStorage.removeItem('sessionToken')
+    }
   },
 
-  // Check if authenticated
-  checkAuth: async (): Promise<{ isAuthenticated: boolean; adminId?: string; isSetupComplete?: boolean; adminExists?: boolean }> => {
+  me: async (): Promise<Partial<AuthState>> => {
     try {
-      const { data } = await apiClient.get<ApiResponse<{ isAuthenticated: boolean; adminId?: string; isSetupComplete?: boolean; adminExists?: boolean }>>('/api/auth/me')
-      const payload = unwrapResponse<{ isAuthenticated: boolean; adminId?: string; isSetupComplete?: boolean; adminExists?: boolean }>(data)
-      if (!payload || typeof payload.isAuthenticated !== 'boolean') {
-        return { isAuthenticated: false, adminExists: false, isSetupComplete: false }
-      }
-      return payload
+      const { data } = await apiClient.get<ApiResponse<Partial<AuthState>>>('/api/auth/me')
+      return unwrap(data)
     } catch {
       return { isAuthenticated: false }
     }
   },
 
-  // WebAuthn: Start registration
-  webAuthnStartRegistration: async (username: string): Promise<WebAuthnStartResponse> => {
-    const { data } = await apiClient.post<ApiResponse<WebAuthnStartResponse>>('/api/auth/webauthn/register/start', { username })
-    return data.data!
+  // ---- security settings (authenticated)
+  security: async (): Promise<SecurityInfo> => {
+    const { data } = await apiClient.get<ApiResponse<SecurityInfo>>('/api/auth/security')
+    return unwrap(data)
   },
+  addPasskey: async (name: string) => {
+    const { options } = await post<{ options: Parameters<typeof startRegistration>[0] }>('/api/auth/webauthn/register/start')
+    const response = await startRegistration(options)
+    await post('/api/auth/webauthn/register/complete', { response, name })
+  },
+  renamePasskey: (id: string, name: string) => post('/api/auth/passkeys/rename', { id, name }),
+  deletePasskey: (id: string, password: string) => post('/api/auth/passkeys/delete', { id, password }),
+  totpSetup: (password: string) => post<{ qrCode: string; secret: string }>('/api/auth/totp/setup', { password }),
+  totpConfirm: (code: string) => post('/api/auth/totp/confirm', { code }),
+  totpDisable: (password: string) => post('/api/auth/totp/disable', { password }),
+  regenerateRecoveryCodes: (password: string) =>
+    post<{ recoveryCodes: string[] }>('/api/auth/recovery-codes/regenerate', { password }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    post('/api/auth/password/change', { currentPassword, newPassword }),
+  // ---- user management (administrators)
+  users: async (): Promise<ManagedUser[]> => {
+    const { data } = await apiClient.get<ApiResponse<ManagedUser[]>>('/api/auth/users')
+    return unwrap(data)
+  },
+  createUser: (username: string, role: Role) =>
+    post<{ user: ManagedUser; oneTimePassword: string }>('/api/auth/users', { username, role }),
+  setUserRole: (username: string, role: Role) => post<ManagedUser>('/api/auth/users/role', { username, role }),
+  resetUser: (username: string) => post<{ user: ManagedUser; oneTimePassword: string }>('/api/auth/users/reset', { username }),
+  deleteUser: (username: string) => post('/api/auth/users/delete', { username }),
 
-  // WebAuthn: Complete registration
-  webAuthnCompleteRegistration: async (sessionId: string, response: unknown): Promise<{ success: boolean }> => {
-    const { data } = await apiClient.post<ApiResponse<{ success: boolean }>>('/api/auth/webauthn/register/complete', {
-      sessionId,
-      response,
-    })
-    return data.data!
-  },
-
-  // WebAuthn: Start authentication
-  webAuthnStartAuth: async (): Promise<WebAuthnStartResponse> => {
-    const { data } = await apiClient.post<ApiResponse<WebAuthnStartResponse>>('/api/auth/webauthn/auth/start', {})
-    return data.data!
-  },
-
-  // WebAuthn: Complete authentication
-  webAuthnCompleteAuth: async (sessionId: string, response: unknown): Promise<LoginResponse> => {
-    const { data } = await apiClient.post<ApiResponse<LoginResponse>>('/api/auth/webauthn/auth/complete', {
-      sessionId,
-      response,
-    })
-    return data.data!
-  },
-
-  // Reset all admin data (for development/testing)
-  resetAllAdminData: async (): Promise<{ success: boolean }> => {
-    const { data } = await apiClient.post<ApiResponse<{ success: boolean }>>('/api/admin/reset')
-    localStorage.removeItem('sessionToken')
-    return data.data!
-  },
+  revokeSession: (id: string) => post('/api/auth/sessions/revoke', { id }),
+  revokeOtherSessions: () => post('/api/auth/sessions/revoke-others'),
 }

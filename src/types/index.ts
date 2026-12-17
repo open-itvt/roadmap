@@ -16,9 +16,31 @@ export interface Project {
   teamSize: number
   technologies: string[]
   goals: string[]
+  /** public (default) | password (stub until unlocked) | hidden (admins only) */
+  visibility?: Visibility
+  /** Set for password-protected projects the visitor has not unlocked: only id/name/icon/status are sent. */
+  locked?: boolean
+  /** Admin only: whether a password is stored. The hash never leaves the server. */
+  passwordSet?: boolean
+  /** Hours a visitor stays unlocked after entering the password. */
+  accessTtlHours?: number
   createdAt: string
   updatedAt: string
 }
+
+export type Visibility = 'public' | 'password' | 'hidden'
+
+export interface StageNote {
+  id: string
+  author: string
+  text: string
+  /** admins = every admin, me = only the author */
+  scope: 'admins' | 'me'
+  createdAt: string
+}
+
+/** Project with its stages and links, as returned by GET /api/roadmap. */
+export type RoadmapProject = Project & { stages: Stage[] }
 
 export interface Link {
   id: string
@@ -41,6 +63,8 @@ export interface Stage {
   order: number
   progress?: number
   links?: Link[]
+  /** Admin only. */
+  notes?: StageNote[]
   createdAt: string
   updatedAt: string
 }
@@ -51,41 +75,18 @@ export type ProjectCreatePayload = Omit<Project, 'id' | 'createdAt' | 'updatedAt
 }
 export type StageCreatePayload = Omit<Stage, 'id' | 'projectId' | 'createdAt' | 'updatedAt'>
 
-export interface AdminUser {
-  id: string
-  username: string
-  email?: string
-  passwordHash: string
-  totpSecret?: string
-  webauthnCredentials: WebAuthnCredential[]
-  createdAt: string
-  updatedAt: string
-  lastLogin?: string
-  isSetupComplete: boolean
-}
-
-export interface WebAuthnCredential {
-  id: string
-  credentialId: string
-  publicKey: string
-  signCount: number
-  transports?: AuthenticatorTransport[]
-  createdAt: string
-}
-
-export interface SessionData {
-  adminId: string
-  sessionId: string
-  expiresAt: number
-  createdAt: number
-}
+export type Role = 'admin' | 'moderator' | 'viewer'
 
 export interface AuthState {
   isAuthenticated: boolean
+  role?: Role
   adminId?: string
   isSetupComplete?: boolean
   adminExists?: boolean
   hasPasskey?: boolean
+  hasTotp?: boolean
+  recoveryCodesLeft?: number
+  setupTokenRequired?: boolean
   loading: boolean
 }
 

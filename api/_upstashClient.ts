@@ -35,6 +35,8 @@ const redis = {
   del: (...keys: string[]) => ensureClient().del(...keys),
   keys: (pattern: string) => ensureClient().keys(pattern),
   expire: (key: string, ttl: number) => ensureClient().expire(key, ttl),
+  incr: (key: string) => ensureClient().incr(key),
+  ttl: (key: string) => ensureClient().ttl(key),
 }
 
 export default redis

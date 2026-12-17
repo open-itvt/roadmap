@@ -1,340 +1,173 @@
-import { useState, useEffect, useMemo } from 'react'
-import { FaEye, FaEyeSlash, FaCheckCircle, FaExclamationTriangle } from 'react-icons/fa'
-import { useNavigate, useLocation } from 'react-router-dom'
-import { authApi } from '@/api/auth'
-import { generateRandomPassword, validatePasswordStrength } from '@/utils/crypto'
+import { useEffect, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { LuCopy, LuDownload, LuFingerprint } from 'react-icons/lu'
+import { AuthShell } from '@/components/AuthShell'
+import { Alert, Button, Field, Input, useUi } from '@/components/ui'
+import { apiErrorMessage, authApi } from '@/api/auth'
+import { useAuth } from '@/contexts/AuthContext'
 
-const SETUP_STORAGE_KEY = 'roadmapSetupState'
-
-type SetupRouteStep = 'login' | '2fa' | 'pass'
-
-type SetupState = {
-  step: SetupRouteStep
-  username: string
-  sessionId: string
-  qrCode: string
-}
-
-const defaultSetupState: SetupState = {
-  step: 'login',
-  username: '',
-  sessionId: '',
-  qrCode: '',
-}
-
-function loadSetupState(): SetupState {
-  if (typeof window === 'undefined') {
-    return defaultSetupState
-  }
-
-  try {
-    const item = localStorage.getItem(SETUP_STORAGE_KEY)
-    if (!item) {
-      return defaultSetupState
-    }
-    const data = JSON.parse(item) as Partial<SetupState>
-    return {
-      step: data.step ?? 'login',
-      username: data.username ?? '',
-      sessionId: data.sessionId ?? '',
-      qrCode: data.qrCode ?? '',
-    }
-  } catch {
-    return defaultSetupState
-  }
-}
-
-function saveSetupState(state: SetupState) {
-  localStorage.setItem(SETUP_STORAGE_KEY, JSON.stringify(state))
-}
-
-function clearSetupState() {
-  localStorage.removeItem(SETUP_STORAGE_KEY)
-}
+type Step = 'username' | 'totp' | 'password' | 'recovery'
 
 export function SetupPage() {
   const navigate = useNavigate()
-  const location = useLocation()
+  const { completeLogin, isAuthenticated, setupTokenRequired, loading } = useAuth()
+  const { toast } = useUi()
+
+  const [step, setStep] = useState<Step>('username')
   const [username, setUsername] = useState('')
+  const [setupToken, setSetupToken] = useState('')
   const [sessionId, setSessionId] = useState('')
-  const [qrCode, setQrCode] = useState('')
-  const [totpCode, setTotpCode] = useState('')
+  const [qr, setQr] = useState('')
+  const [secret, setSecret] = useState('')
+  const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [passwordStrength, setPasswordStrength] = useState({ isStrong: false, feedback: [] as string[] })
-  const [storedSetupState, setStoredSetupState] = useState<SetupState>(defaultSetupState)
+  const [repeat, setRepeat] = useState('')
+  const [codes, setCodes] = useState<string[]>([])
+  const [saved, setSaved] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  const routeStep = useMemo<'init' | 'totp' | 'password'>(() => {
-    if (location.pathname.endsWith('/2fa')) {
-      return 'totp'
-    }
-    if (location.pathname.endsWith('/pass')) {
-      return 'password'
-    }
-    return 'init'
-  }, [location.pathname])
-
+  // An already signed-in admin has nothing to set up (unless they just finished and are saving codes).
   useEffect(() => {
-    const storedState = loadSetupState()
-    setStoredSetupState(storedState)
-    setUsername(storedState.username)
-    setSessionId(storedState.sessionId)
-    setQrCode(storedState.qrCode)
+    if (!loading && isAuthenticated && step === 'username') navigate('/roadmap-manage', { replace: true })
+  }, [loading, isAuthenticated, step, navigate])
 
-    const currentPath = location.pathname.replace(/\/+$/, '')
-    const isRootPath = currentPath === '/auth/setup'
-
-    if (isRootPath) {
-      const target = storedState.step === '2fa'
-        ? '/auth/setup/2fa'
-        : storedState.step === 'pass'
-          ? '/auth/setup/pass'
-          : '/auth/setup/username'
-      navigate(target, { replace: true })
-      return
-    }
-
-    if (routeStep !== 'init' && !storedState.sessionId) {
-      navigate('/auth/setup/username', { replace: true })
-      return
-    }
-
-    if (currentPath === '/auth/setup/username' && storedState.step !== 'login' && storedState.sessionId) {
-      const nextPath = storedState.step === '2fa'
-        ? '/auth/setup/2fa'
-        : '/auth/setup/pass'
-      navigate(nextPath, { replace: true })
-    }
-  }, [location.pathname, navigate, routeStep])
-
-  const updateSetupState = (updates: Partial<SetupState>) => {
-    const nextState: SetupState = {
-      ...storedSetupState,
-      ...updates,
-    }
-    setStoredSetupState(nextState)
-    saveSetupState(nextState)
-  }
-
-  const handleInitAuth = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setLoading(true)
-    setError('')
-
+  async function run(action: () => Promise<void>) {
+    setBusy(true)
+    setError(null)
     try {
-      const response = await authApi.initAuth(username)
-      setSessionId(response.sessionId)
-      setQrCode(response.qrCode)
-      updateSetupState({
-        step: '2fa',
-        username,
-        sessionId: response.sessionId,
-        qrCode: response.qrCode,
-      })
-      navigate('/auth/setup/2fa', { replace: true })
-    } catch (err: unknown) {
-      const rawError = (err as any)?.response?.data?.error || 'Failed to initialize authentication'
-      setError(typeof rawError === 'string' ? rawError : String(rawError))
+      await action()
+    } catch (err) {
+      setError(apiErrorMessage(err))
     } finally {
-      setLoading(false)
+      setBusy(false)
     }
   }
 
-  const handleVerifyTotp = async (e: React.FormEvent) => {
+  const submitUsername = (e: FormEvent) => {
     e.preventDefault()
-    setLoading(true)
-    setError('')
-    const currentSessionId = sessionId || storedSetupState.sessionId
-
-    try {
-      await authApi.verifyTotp(currentSessionId, totpCode)
-      updateSetupState({ step: 'pass' })
-      navigate('/auth/setup/pass', { replace: true })
-    } catch (err: unknown) {
-      const rawError = (err as any)?.response?.data?.error || 'Invalid TOTP code'
-      setError(typeof rawError === 'string' ? rawError : String(rawError))
-    } finally {
-      setLoading(false)
-    }
+    void run(async () => {
+      const result = await authApi.initAuth(username.trim(), setupToken || undefined)
+      setSessionId(result.sessionId)
+      setQr(result.qrCode)
+      setSecret(result.secret)
+      setStep('totp')
+    })
   }
 
-  const handleSetPassword = async (e: React.FormEvent) => {
+  const submitTotp = (e: FormEvent) => {
     e.preventDefault()
-    const currentSessionId = sessionId || storedSetupState.sessionId
-
-    if (!passwordStrength.isStrong) {
-      setError('Password does not meet security requirements')
-      return
-    }
-
-    setLoading(true)
-    setError('')
-
-    try {
-      await authApi.setPassword(currentSessionId, password)
-      clearSetupState()
-      navigate('/auth/login', { replace: true })
-    } catch (err: unknown) {
-      const rawError = (err as any)?.response?.data?.error || 'Failed to set password'
-      setError(typeof rawError === 'string' ? rawError : String(rawError))
-    } finally {
-      setLoading(false)
-    }
+    void run(async () => {
+      await authApi.verifyTotp(sessionId, code)
+      setStep('password')
+    })
   }
 
-  const step = routeStep
-
-  const handleGeneratePassword = () => {
-    const newPassword = generateRandomPassword(16)
-    setPassword(newPassword)
-    setPasswordStrength(validatePasswordStrength(newPassword))
+  const submitPassword = (e: FormEvent) => {
+    e.preventDefault()
+    if (password !== repeat) return setError('Hasła nie są takie same')
+    void run(async () => {
+      const result = await authApi.setPassword(sessionId, password)
+      setCodes(result.recoveryCodes)
+      await completeLogin(result.sessionToken)
+      setStep('recovery')
+    })
   }
 
-  const handlePasswordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const newPassword = e.target.value
-    setPassword(newPassword)
-    setPasswordStrength(validatePasswordStrength(newPassword))
+  const copyCodes = async () => {
+    await navigator.clipboard.writeText(codes.join('\n'))
+    toast('Skopiowano kody')
   }
+
+  const downloadCodes = () => {
+    const blob = new Blob([`Roadmap - kody odzyskiwania (${username})\n\n${codes.join('\n')}\n`], { type: 'text/plain' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = 'roadmap-recovery-codes.txt'
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
+
+  const addPasskey = () =>
+    run(async () => {
+      try {
+        await authApi.addPasskey('Pierwszy passkey')
+        toast('Passkey dodany')
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'NotAllowedError') return
+        throw err
+      }
+    })
+
+  const stepNo = { username: 1, totp: 2, password: 3, recovery: 4 }[step]
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold mb-2">Setup Admin Account</h1>
-          <p className="text-slate-400">Configure your authentication</p>
-        </div>
+    <AuthShell
+      title={{ username: 'Utwórz konto administratora', totp: 'Aplikacja uwierzytelniająca', password: 'Ustaw hasło', recovery: 'Zapisz kody odzyskiwania' }[step]}
+      subtitle={`Krok ${stepNo} z 4`}
+    >
+      {step === 'username' && (
+        <form onSubmit={submitUsername} className="space-y-4">
+          <Field label="Nazwa użytkownika" hint="3–64 znaki: litery, cyfry, kropka, myślnik, podkreślenie.">
+            {(id) => <Input id={id} autoFocus autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} />}
+          </Field>
+          {setupTokenRequired && (
+            <Field label="Token konfiguracji" hint="Ustawiony w zmiennej SETUP_TOKEN na serwerze.">
+              {(id) => <Input id={id} type="password" value={setupToken} onChange={(e) => setSetupToken(e.target.value)} />}
+            </Field>
+          )}
+          {error && <Alert>{error}</Alert>}
+          <Button type="submit" size="lg" className="w-full" loading={busy} disabled={!username.trim()}>Dalej</Button>
+        </form>
+      )}
 
-        {error && (
-          <div className="mb-6 p-4 bg-red-900/20 border border-red-700 rounded text-red-200 text-sm">
-            {error}
+      {step === 'totp' && (
+        <form onSubmit={submitTotp} className="space-y-4">
+          <p className="text-sm text-ink-muted">Zeskanuj kod w aplikacji (np. Google Authenticator, 1Password, Authy) i wpisz wygenerowany kod.</p>
+          <div className="mx-auto w-fit rounded-2xl bg-white p-3"><img src={qr} alt="Kod QR do aplikacji uwierzytelniającej" className="h-40 w-40" /></div>
+          <p className="text-center text-xs text-ink-faint">Nie możesz zeskanować? Klucz: <span className="select-all font-mono text-ink-muted">{secret}</span></p>
+          <Field label="Kod 6-cyfrowy">
+            {(id) => <Input id={id} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} className="text-center font-mono text-lg tracking-[0.2em]" onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />}
+          </Field>
+          {error && <Alert>{error}</Alert>}
+          <Button type="submit" size="lg" className="w-full" loading={busy} disabled={code.length !== 6}>Zweryfikuj</Button>
+        </form>
+      )}
+
+      {step === 'password' && (
+        <form onSubmit={submitPassword} className="space-y-4">
+          <Field label="Hasło" hint="Co najmniej 12 znaków.">
+            {(id) => <Input id={id} type="password" autoFocus autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />}
+          </Field>
+          <Field label="Powtórz hasło">
+            {(id) => <Input id={id} type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />}
+          </Field>
+          {error && <Alert>{error}</Alert>}
+          <Button type="submit" size="lg" className="w-full" loading={busy} disabled={password.length < 12 || !repeat}>Utwórz konto</Button>
+        </form>
+      )}
+
+      {step === 'recovery' && (
+        <div className="space-y-4">
+          <Alert tone="amber">Te kody pozwolą Ci wejść, gdy zgubisz telefon lub passkey. Pokazujemy je tylko teraz — każdy działa jeden raz.</Alert>
+          <ul className="grid grid-cols-2 gap-2 rounded-2xl border border-line-strong bg-field p-4 font-mono text-[13px]">
+            {codes.map((c) => <li key={c} className="select-all text-ink">{c}</li>)}
+          </ul>
+          <div className="flex gap-2">
+            <Button variant="secondary" size="sm" className="flex-1" onClick={copyCodes}><LuCopy className="h-4 w-4" />Kopiuj</Button>
+            <Button variant="secondary" size="sm" className="flex-1" onClick={downloadCodes}><LuDownload className="h-4 w-4" />Pobierz</Button>
           </div>
-        )}
-
-        {/* Step 1: Initialize Auth */}
-        {step === 'init' && (
-          <form onSubmit={handleInitAuth} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium mb-2">Admin Username</label>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="admin"
-                className="w-full px-4 py-2 bg-slate-900 border border-slate-700 rounded text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                required
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full px-4 py-2 bg-blue-600 text-white rounded font-medium hover:bg-blue-700 disabled:opacity-50 transition"
-            >
-              {loading ? 'Processing...' : 'Next'}
-            </button>
-          </form>
-        )}
-
-        {/* Step 2: Verify TOTP */}
-        {step === 'totp' && (
-          <form onSubmit={handleVerifyTotp} className="space-y-6">
-            <div className="bg-slate-900 p-6 rounded border border-slate-800 flex justify-center">
-              <div className="bg-white p-4 rounded">
-                <img
-                  src={qrCode}
-                  alt="TOTP QR code"
-                  className="h-[200px] w-[200px]"
-                />
-              </div>
-            </div>
-
-            <div>
-              <p className="text-sm text-slate-400 mb-4">
-                Scan this QR code with your authenticator app (Google Authenticator, Authy, Microsoft Authenticator, etc.)
-              </p>
-              <label className="block text-sm font-medium mb-2">Enter the 6-digit code</label>
-              <input
-                type="text"
-                value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="000000"
-                maxLength={6}
-                className="w-full px-4 py-2 bg-slate-900 border border-slate-700 rounded text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 text-center text-2xl tracking-widest font-mono"
-                required
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading || totpCode.length !== 6}
-              className="w-full px-4 py-2 bg-blue-600 text-white rounded font-medium hover:bg-blue-700 disabled:opacity-50 transition"
-            >
-              {loading ? 'Verifying...' : 'Verify Code'}
-            </button>
-          </form>
-        )}
-
-        {/* Step 3: Set Password */}
-        {step === 'password' && (
-          <form onSubmit={handleSetPassword} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium mb-2">Admin Password</label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={handlePasswordChange}
-                  placeholder="Create a strong password"
-                  className="w-full px-4 py-2 bg-slate-900 border border-slate-700 rounded text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-300"
-                >
-                  {showPassword ? <FaEye /> : <FaEyeSlash />}
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={handleGeneratePassword}
-                className="mt-2 text-sm text-blue-400 hover:text-blue-300 underline"
-              >
-                Generate random password
-              </button>
-            </div>
-
-            {/* Password strength feedback */}
-            {password && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className={`h-2 flex-1 rounded ${passwordStrength.isStrong ? 'bg-green-600' : 'bg-orange-600'}`}></div>
-                  <span className="text-xs font-medium">
-                    {passwordStrength.isStrong ? (<><FaCheckCircle className="inline-block mr-1" /> Strong</>) : (<><FaExclamationTriangle className="inline-block mr-1" /> Weak</>)}
-                  </span>
-                </div>
-                {passwordStrength.feedback.length > 0 && (
-                  <ul className="text-xs text-slate-400 space-y-1">
-                    {passwordStrength.feedback.map((item, i) => (
-                      <li key={i}>• {item}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading || !passwordStrength.isStrong}
-              className="w-full px-4 py-2 bg-blue-600 text-white rounded font-medium hover:bg-blue-700 disabled:opacity-50 transition"
-            >
-              {loading ? 'Setting up...' : 'Complete Setup'}
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
+          {authApi.passkeysSupported() && (
+            <Button variant="secondary" className="w-full" loading={busy} onClick={addPasskey}><LuFingerprint className="h-4 w-4" />Dodaj passkey (zalecane)</Button>
+          )}
+          {error && <Alert>{error}</Alert>}
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm text-ink-muted">
+            <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} className="mt-0.5 h-4 w-4 accent-lime" />
+            Zapisałem kody w bezpiecznym miejscu
+          </label>
+          <Button size="lg" className="w-full" disabled={!saved} onClick={() => navigate('/roadmap-manage', { replace: true })}>Przejdź do panelu</Button>
+        </div>
+      )}
+    </AuthShell>
   )
 }

@@ -1,8 +1,6 @@
-import {
-  getStagesByProjectId,
-  createStage,
-  getProjectById,
-} from '../../_shared.js'
+import { getStagesByProjectId, createStage, getProjectById } from '../../_shared.js'
+import { requireRole } from '../../../_auth.js'
+import { accessLevel, getViewer, pickStageInput, serializeStage } from '../../_access.js'
 
 export default async function handler(req: any, res: any) {
   const { projectId } = req.query
@@ -14,32 +12,37 @@ export default async function handler(req: any, res: any) {
 
   try {
     const project = await getProjectById(String(projectId))
-    if (!project) {
+    const viewer = await getViewer(req)
+    if (!project || accessLevel(viewer, project) === 'none') {
       res.status(404).json({ error: 'Project not found' })
       return
     }
 
     if (req.method === 'GET') {
+      if (accessLevel(viewer, project) !== 'full') {
+        res.status(403).json({ error: 'Project is password protected' })
+        return
+      }
+      res.setHeader('Cache-Control', 'no-store')
       const stages = await getStagesByProjectId(String(projectId))
-      res.status(200).json({ success: true, data: stages })
+      res.status(200).json({ success: true, data: stages.map((s) => serializeStage(viewer, s)) })
       return
     }
 
     if (req.method === 'POST') {
-      const { name, description, icon, status, order } = req.body
-      if (!name || !description) {
+      if (!(await requireRole(req, res, 'moderator'))) return
+      const input = pickStageInput(req.body || {})
+      if (!input.name || !input.description) {
         res.status(400).json({ error: 'name and description are required' })
         return
       }
 
       const stages = await getStagesByProjectId(String(projectId))
-      const newOrder = order || stages.length + 1
       const newStage = await createStage(String(projectId), {
-        name,
-        description,
-        icon: icon || '◻',
-        status: status || 'pending',
-        order: newOrder,
+        icon: '◻',
+        status: 'pending',
+        ...input,
+        order: input.order || stages.length + 1,
       })
       res.status(201).json({ success: true, data: newStage })
       return
