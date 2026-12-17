@@ -9,9 +9,11 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env') })
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 // Mirrors the "routes" table in vercel.json. Order matters (most specific first).
-const ROUTES: Array<{ pattern: RegExp; file: string; params: string[]; catchAll?: boolean }> = [
+const ROUTES: Array<{ pattern: RegExp; file: string; params: string[]; catchAll?: boolean; query?: Record<string, string> }> = [
   { pattern: /^\/api\/auth(?:\/(.*))?$/, file: 'api/auth/[...path].ts', params: ['path'], catchAll: true },
   { pattern: /^\/api\/admin(?:\/(.*))?$/, file: 'api/admin/[...path].ts', params: ['path'], catchAll: true },
+  { pattern: /^\/llms\.txt$/, file: 'api/llms.ts', params: [], query: { doc: 'index' } },
+  { pattern: /^\/llms\/progress(?:\.md)?$/, file: 'api/llms.ts', params: [], query: { doc: 'progress' } },
   { pattern: /^\/api\/roadmap$/, file: 'api/roadmap.ts', params: [] },
   { pattern: /^\/api\/check-cache$/, file: 'api/check-cache.ts', params: [] },
   { pattern: /^\/api\/projects(?:\/(.*))?$/, file: 'api/projects/[...path].ts', params: ['path'], catchAll: true },
@@ -52,7 +54,7 @@ const server = http.createServer(async (req, res) => {
     const match = route.pattern.exec(pathname)
     if (!match) continue
 
-    const query: Record<string, any> = Object.fromEntries(url.searchParams.entries())
+    const query: Record<string, any> = { ...Object.fromEntries(url.searchParams.entries()), ...route.query }
     route.params.forEach((name, i) => {
       const value = match[i + 1] ? decodeURIComponent(match[i + 1]) : ''
       query[name] = route.catchAll ? value.split('/').filter(Boolean) : value

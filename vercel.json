@@ -18,6 +18,10 @@
       "use": "@vercel/node"
     },
     {
+      "src": "api/llms.ts",
+      "use": "@vercel/node"
+    },
+    {
       "src": "api/check-cache.ts",
       "use": "@vercel/node"
     },
@@ -41,6 +45,14 @@
     {
       "src": "^/api/roadmap$",
       "dest": "/api/roadmap.ts"
+    },
+    {
+      "src": "^/llms\\.txt$",
+      "dest": "/api/llms.ts?doc=index"
+    },
+    {
+      "src": "^/llms/progress(?:\\.md)?$",
+      "dest": "/api/llms.ts?doc=progress"
     },
     {
       "src": "^/api/check-cache$",

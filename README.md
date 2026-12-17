@@ -47,6 +47,10 @@ Set these values in `.env.local` and in Vercel project settings:
 
 Reads are public (filtered by project visibility); every write requires a signed-in account with a sufficient role.
 
+**For agents**
+- `GET /llms.txt` — site summary ([llmstxt.org](https://llmstxt.org) format), links to the data below
+- `GET /llms/progress` — live Markdown of public projects (status, progress, stages, sub-items, links); password-protected/hidden projects and notes are never included. Set `PUBLIC_URL` to force the origin used in absolute links.
+
 **Roadmap**
 - `GET /api/roadmap` — whole snapshot (projects, stages, links) for the current viewer
 - `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:projectId`
