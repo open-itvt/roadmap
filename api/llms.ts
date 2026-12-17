@@ -37,6 +37,7 @@ Only publicly visible projects are included. Password-protected and hidden proje
 ## Machine-readable data
 
 - [Roadmap progress](${origin}/llms/progress): Live Markdown snapshot of every public project: status, overall progress, stages with status and percentage, sub-items per stage and links
+- [Roadmap progress (JSON)](${origin}/llms/progress.json): The same data as structured JSON for programmatic use
 
 ## Human-facing pages
 
@@ -44,15 +45,47 @@ Only publicly visible projects are included. Password-protected and hidden proje
 `
 }
 
-async function progressDocument(origin: string): Promise<string> {
+/** Public projects only, in a flat, stable shape shared by the Markdown and JSON outputs. */
+async function collectProjects() {
   // Anonymous viewer on purpose: the caller's credentials must never widen what is published here.
   const all = await buildRoadmap({ admin: null, req: { headers: {} } })
-  const projects = all.filter((p: any) => !p.locked && (p.visibility ?? 'public') === 'public')
+  return all
+    .filter((p: any) => !p.locked && (p.visibility ?? 'public') === 'public')
+    .map((project: any) => {
+      const stages: any[] = project.stages || []
+      const counted = stages.filter((s) => s.status !== 'rejected')
+      const completed = counted.filter((s) => s.status === 'completed').length
+      return {
+        name: oneLine(project.name),
+        description: oneLine(project.description),
+        status: String(project.status || ''),
+        progress: { completedStages: completed, totalStages: counted.length, percent: counted.length ? Math.round((completed / counted.length) * 100) : 0 },
+        technologies: (project.technologies || []).map(oneLine),
+        repository: project.projectLinkUrl || null,
+        updatedAt: project.updatedAt || null,
+        stages: stages.map((stage) => ({
+          name: oneLine(stage.name),
+          description: oneLine(stage.description),
+          status: String(stage.status || ''),
+          progress: stage.status === 'rejected' ? null : stagePercent(stage),
+          subtasks: (stage.subtasks || []).map((sub: any) => ({ name: oneLine(sub.name), progress: Number(sub.progress) || 0, comment: oneLine(sub.comment) })),
+          links: (stage.links || []).map((link: any) => ({ title: oneLine(link.title), url: String(link.url), type: String(link.type || 'other'), description: oneLine(link.description) })),
+        })),
+      }
+    })
+}
+
+async function progressJson(origin: string) {
+  return { generatedAt: new Date().toISOString(), source: `${origin}/`, projects: await collectProjects() }
+}
+
+async function progressDocument(origin: string): Promise<string> {
+  const projects = await collectProjects()
 
   const lines: string[] = [
     '# Roadmap progress',
     '',
-    `> Live snapshot of the public projects on ${origin}/, generated ${new Date().toISOString()}. Percentages count completed stages; rejected stages are excluded from totals.`,
+    `> Live snapshot of the public projects on ${origin}/, generated ${new Date().toISOString()}. Percentages count completed stages; rejected stages are excluded from totals. Same data as JSON: ${origin}/llms/progress.json`,
     '',
   ]
 
@@ -64,33 +97,24 @@ async function progressDocument(origin: string): Promise<string> {
   lines.push(`Projects: ${projects.length}`, '')
 
   for (const project of projects) {
-    const stages: any[] = project.stages || []
-    const counted = stages.filter((s) => s.status !== 'rejected')
-    const done = counted.filter((s) => s.status === 'completed').length
-    const percent = counted.length ? Math.round((done / counted.length) * 100) : 0
-
-    lines.push(`## ${oneLine(project.name)}`, '')
-    if (project.description) lines.push(oneLine(project.description), '')
-    lines.push(`- Status: ${PROJECT_STATUS[project.status] || oneLine(project.status)}`)
-    lines.push(`- Progress: ${done} of ${counted.length} stages completed (${percent}%)`)
-    if (project.technologies?.length) lines.push(`- Technologies: ${project.technologies.map(oneLine).join(', ')}`)
+    lines.push(`## ${project.name}`, '')
+    if (project.description) lines.push(project.description, '')
+    lines.push(`- Status: ${PROJECT_STATUS[project.status] || project.status}`)
+    lines.push(`- Progress: ${project.progress.completedStages} of ${project.progress.totalStages} stages completed (${project.progress.percent}%)`)
+    if (project.technologies.length) lines.push(`- Technologies: ${project.technologies.join(', ')}`)
     if (project.updatedAt) lines.push(`- Last updated: ${String(project.updatedAt).slice(0, 10)}`)
-    if (project.projectLinkUrl) lines.push(`- Repository: ${project.projectLinkUrl}`)
+    if (project.repository) lines.push(`- Repository: ${project.repository}`)
     lines.push('')
 
-    if (stages.length) {
+    if (project.stages.length) {
       lines.push('### Stages', '')
-      stages.forEach((stage, i) => {
-        const label = STAGE_STATUS[stage.status] || oneLine(stage.status)
-        const pct = stage.status === 'rejected' ? '' : ` (${stagePercent(stage)}%)`
-        lines.push(`${i + 1}. **${oneLine(stage.name)}** — ${label}${pct}`)
-        if (stage.description) lines.push(`   ${oneLine(stage.description)}`)
-        for (const sub of stage.subtasks || []) {
-          lines.push(`   - ${oneLine(sub.name)}: ${Number(sub.progress) || 0}%${sub.comment ? ` — ${oneLine(sub.comment)}` : ''}`)
-        }
-        for (const link of stage.links || []) {
-          lines.push(`   - Link: [${oneLine(link.title)}](${link.url})${link.description ? `: ${oneLine(link.description)}` : ''}`)
-        }
+      project.stages.forEach((stage, i) => {
+        const label = STAGE_STATUS[stage.status] || stage.status
+        const pct = stage.progress === null ? '' : ` (${stage.progress}%)`
+        lines.push(`${i + 1}. **${stage.name}** — ${label}${pct}`)
+        if (stage.description) lines.push(`   ${stage.description}`)
+        for (const sub of stage.subtasks) lines.push(`   - ${sub.name}: ${sub.progress}%${sub.comment ? ` — ${sub.comment}` : ''}`)
+        for (const link of stage.links) lines.push(`   - Link: [${link.title}](${link.url})${link.description ? `: ${link.description}` : ''}`)
       })
       lines.push('')
     }
@@ -108,10 +132,11 @@ export default async function handler(req: any, res: any) {
 
   try {
     const origin = originOf(req)
-    const isProgress = req.query?.doc === 'progress'
-    const body = isProgress ? await progressDocument(origin) : indexDocument(origin)
+    const doc = req.query?.doc
+    const isProgress = doc === 'progress' || doc === 'json'
+    const body = doc === 'json' ? JSON.stringify(await progressJson(origin), null, 2) : doc === 'progress' ? await progressDocument(origin) : indexDocument(origin)
 
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+    res.setHeader('Content-Type', doc === 'json' ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8')
     res.setHeader('Cache-Control', isProgress ? 'public, s-maxage=60, stale-while-revalidate=300' : 'public, s-maxage=3600, stale-while-revalidate=86400')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Access-Control-Allow-Origin', '*')

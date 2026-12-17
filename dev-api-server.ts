@@ -13,6 +13,7 @@ const ROUTES: Array<{ pattern: RegExp; file: string; params: string[]; catchAll?
   { pattern: /^\/api\/auth(?:\/(.*))?$/, file: 'api/auth/[...path].ts', params: ['path'], catchAll: true },
   { pattern: /^\/api\/admin(?:\/(.*))?$/, file: 'api/admin/[...path].ts', params: ['path'], catchAll: true },
   { pattern: /^\/llms\.txt$/, file: 'api/llms.ts', params: [], query: { doc: 'index' } },
+  { pattern: /^\/llms\/progress\.json$/, file: 'api/llms.ts', params: [], query: { doc: 'json' } },
   { pattern: /^\/llms\/progress(?:\.md)?$/, file: 'api/llms.ts', params: [], query: { doc: 'progress' } },
   { pattern: /^\/api\/roadmap$/, file: 'api/roadmap.ts', params: [] },
   { pattern: /^\/api\/check-cache$/, file: 'api/check-cache.ts', params: [] },

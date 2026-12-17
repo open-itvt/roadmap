@@ -58,6 +58,10 @@
       "dest": "/api/llms.ts?doc=index"
     },
     {
+      "src": "^/llms/progress\\.json$",
+      "dest": "/api/llms.ts?doc=json"
+    },
+    {
       "src": "^/llms/progress(?:\\.md)?$",
       "dest": "/api/llms.ts?doc=progress"
     },

@@ -49,6 +49,7 @@ Reads are public (filtered by project visibility); every write requires a signed
 
 **For agents**
 - `GET /llms.txt` — site summary ([llmstxt.org](https://llmstxt.org) format), links to the data below
+- `GET /llms/progress.json` — same data as structured JSON
 - `GET /llms/progress` — live Markdown of public projects (status, progress, stages, sub-items, links); password-protected/hidden projects and notes are never included. Set `PUBLIC_URL` to force the origin used in absolute links.
 
 **Roadmap**
