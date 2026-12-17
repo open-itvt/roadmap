@@ -1,6 +1,6 @@
 import { LuBan, LuCheck, LuX, LuCircleDot, LuExternalLink, LuGithub, LuCircle, LuFileText, LuPlay } from 'react-icons/lu'
 import { Badge, cn, type Tone } from '@/components/ui'
-import type { Link, Project, Stage } from '@/types'
+import type { Link, Project, Stage, Subtask } from '@/types'
 
 export const STAGE_STATUS: Record<Stage['status'], { label: string; tone: Tone; marker: string }> = {
   completed: { label: 'Zakończone', tone: 'lime', marker: 'bg-lime text-bg' },
@@ -52,6 +52,31 @@ export function StageLinks({ links }: { links?: Link[] }) {
         </a>
       ))}
     </div>
+  )
+}
+
+/** Stage progress: the average of its subtasks when it has any, otherwise the stage's own value. */
+export function stageProgress(stage: Pick<Stage, 'progress' | 'subtasks'>): number {
+  const subs = stage.subtasks
+  if (subs?.length) return Math.round(subs.reduce((sum, s) => sum + s.progress, 0) / subs.length)
+  return stage.progress ?? 0
+}
+
+export function SubtaskList({ subtasks }: { subtasks?: Subtask[] }) {
+  if (!subtasks?.length) return null
+  return (
+    <ul className="mt-3 space-y-2.5 rounded-xl border border-line bg-field p-3">
+      {subtasks.map((s) => (
+        <li key={s.id}>
+          <div className="flex items-center gap-3">
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{s.name}</span>
+            <ProgressBar value={s.progress} className="w-24 shrink-0 sm:w-32" />
+            <span className={cn('w-9 shrink-0 text-right text-xs tabular-nums', s.progress >= 100 ? 'text-lime' : 'text-ink-muted')}>{s.progress}%</span>
+          </div>
+          {s.comment && <p className="mt-1 text-xs leading-relaxed text-ink-faint">{s.comment}</p>}
+        </li>
+      ))}
+    </ul>
   )
 }
 

@@ -53,6 +53,14 @@ export interface Link {
   updatedAt: string
 }
 
+/** A part of a stage (e.g. "Aplikacja mobilna", "TV") with its own progress and optional public comment. */
+export interface Subtask {
+  id: string
+  name: string
+  progress: number
+  comment?: string
+}
+
 export interface Stage {
   id: string
   projectId: string
@@ -62,6 +70,7 @@ export interface Stage {
   icon: string
   order: number
   progress?: number
+  subtasks?: Subtask[]
   links?: Link[]
   /** Admin only. */
   notes?: StageNote[]

@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { LuEyeOff, LuPencil, LuPlus, LuTrash2, LuUser } from 'react-icons/lu'
 import { Alert, Badge, Button, Drawer, Field, Input, Select, Textarea, useUi } from '@/components/ui'
-import { LinkIcon, STAGE_STATUS } from '@/components/roadmap'
+import { LinkIcon, STAGE_STATUS, stageProgress } from '@/components/roadmap'
 import { linksApi, notesApi, stagesApi } from '@/api/endpoints'
 import type { AdminData } from '@/admin/useAdminData'
-import type { Link, RoadmapProject, Stage } from '@/types'
+import type { Link, RoadmapProject, Stage, Subtask } from '@/types'
 
 type Props = { readOnly?: boolean; open: boolean; project: RoadmapProject; stage: Stage | null; onClose: () => void; data: AdminData }
 
@@ -13,6 +13,7 @@ export function StageEditor({ open, readOnly, project, stage, onClose, data }: P
   const { confirm } = useUi()
   const [form, setForm] = useState({
     name: stage?.name ?? '', description: stage?.description ?? '', status: stage?.status ?? ('pending' as Stage['status']), progress: stage?.progress ?? 0,
+    subtasks: (stage?.subtasks ?? []) as Subtask[],
   })
   const [saving, setSaving] = useState(false)
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }))
@@ -20,7 +21,8 @@ export function StageEditor({ open, readOnly, project, stage, onClose, data }: P
   const save = async (e: FormEvent) => {
     e.preventDefault()
     setSaving(true)
-    const payload = { ...form, progress: form.status === 'completed' ? 100 : form.status === 'in-progress' ? Number(form.progress) || 0 : 0 }
+    const ownProgress = form.subtasks.length ? stageProgress({ subtasks: form.subtasks }) : Number(form.progress) || 0
+    const payload = { ...form, progress: form.status === 'completed' ? 100 : form.status === 'in-progress' ? ownProgress : 0 }
     const ok = await mutate(
       () => (stage ? stagesApi.update(project.id, stage.id, payload) : stagesApi.create(project.id, { ...payload, icon: String(project.stages.length + 1), order: project.stages.length + 1 })),
       stage ? 'Zapisano etap' : 'Dodano etap',
@@ -58,10 +60,11 @@ export function StageEditor({ open, readOnly, project, stage, onClose, data }: P
               </Select>
             )}
           </Field>
-          {form.status === 'in-progress' && (
+          {form.status === 'in-progress' && !form.subtasks.length && (
             <Field label="Postęp (%)">{(id) => <Input id={id} type="number" min={0} max={100} value={form.progress} onChange={(e) => set('progress', Number(e.target.value))} />}</Field>
           )}
         </div>
+        <SubtasksEditor subtasks={form.subtasks} onChange={(subtasks) => set('subtasks', subtasks)} />
       </form>
 
       {stage ? (
@@ -167,6 +170,36 @@ function NotesSection({ project, stage, data }: { project: RoadmapProject; stage
         </div>
       </form>
       <div className="mt-3"><Alert tone="blue">Notatki nigdy nie są wysyłane do publicznej strony ani do osób z hasłem projektu.</Alert></div>
+    </section>
+  )
+}
+
+function SubtasksEditor({ subtasks, onChange }: { subtasks: Subtask[]; onChange: (s: Subtask[]) => void }) {
+  const update = (id: string, patch: Partial<Subtask>) => onChange(subtasks.map((s) => (s.id === id ? { ...s, ...patch } : s)))
+  const add = () => onChange([...subtasks, { id: crypto.randomUUID(), name: '', progress: 0, comment: '' }])
+
+  return (
+    <section className="space-y-3 rounded-2xl border border-line-strong p-3.5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-sm font-semibold">Podpunkty</h3>
+          <p className="text-xs text-ink-faint">{subtasks.length ? `Postęp etapu = średnia podpunktów (${stageProgress({ subtasks })}%). Komentarze są publiczne.` : 'Np. Aplikacja mobilna, TV, Telefon — każdy z własnym postępem.'}</p>
+        </div>
+        <Button size="sm" variant="ghost" onClick={add}><LuPlus className="h-3.5 w-3.5" />Dodaj</Button>
+      </div>
+      {subtasks.map((s) => (
+        <div key={s.id} className="space-y-2 rounded-xl border border-line bg-field p-2.5">
+          <div className="flex items-center gap-2">
+            <Input aria-label="Nazwa podpunktu" placeholder="Nazwa (np. TV)" value={s.name} maxLength={80} onChange={(e) => update(s.id, { name: e.target.value })} className="!h-9" />
+            <Button size="sm" variant="ghost" aria-label="Usuń podpunkt" onClick={() => onChange(subtasks.filter((x) => x.id !== s.id))}><LuTrash2 className="h-4 w-4 text-danger" /></Button>
+          </div>
+          <div className="flex items-center gap-3">
+            <input type="range" min={0} max={100} step={5} aria-label={`Postęp: ${s.name || 'podpunkt'}`} value={s.progress} onChange={(e) => update(s.id, { progress: Number(e.target.value) })} className="h-1.5 flex-1 accent-lime" />
+            <span className="w-10 text-right text-xs tabular-nums text-ink-muted">{s.progress}%</span>
+          </div>
+          <Input aria-label="Komentarz" placeholder="Komentarz (opcjonalnie, publiczny)" value={s.comment ?? ''} maxLength={500} onChange={(e) => update(s.id, { comment: e.target.value })} className="!h-9 text-[13px]" />
+        </div>
+      ))}
     </section>
   )
 }

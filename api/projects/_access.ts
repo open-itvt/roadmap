@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { getJwtSecret, type SessionRecord } from '../auth/_shared.js'
@@ -148,11 +149,23 @@ export const pickProjectInput = (b: any) =>
     'progress', 'startDate', 'lastUpdate', 'teamSize', 'technologies', 'goals', 'visibility', 'accessTtlHours',
   ])
 
+function sanitizeSubtasks(value: unknown) {
+  if (!Array.isArray(value)) return undefined
+  return value.slice(0, 30).map((item: any) => ({
+    id: typeof item?.id === 'string' && item.id ? item.id.slice(0, 64) : randomUUID(),
+    name: String(item?.name ?? '').trim().slice(0, 80),
+    progress: Math.max(0, Math.min(100, Math.round(Number(item?.progress) || 0))),
+    comment: String(item?.comment ?? '').trim().slice(0, 500),
+  })).filter((s) => s.name)
+}
+
 const STAGE_STATUSES = ['pending', 'in-progress', 'completed', 'blocked', 'rejected']
 
 export const pickStageInput = (b: any) => {
   const input = pick(b, ['name', 'description', 'icon', 'status', 'order', 'progress'])
   if (input.status !== undefined && !STAGE_STATUSES.includes(input.status)) delete input.status
+  const subtasks = sanitizeSubtasks(b?.subtasks)
+  if (subtasks) input.subtasks = subtasks
   return input
 }
 

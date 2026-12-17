@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { LuChevronDown, LuChevronRight, LuExternalLink, LuLock, LuRefreshCw } from 'react-icons/lu'
 import { Alert, BottomSheet, Button, cn, Field, Input, LogoMark, Skeleton } from '@/components/ui'
-import { PRIORITY_LABEL, PROJECT_STATUS, ProgressBar, StageLinks, StageMarker, StatusBadge } from '@/components/roadmap'
+import { PRIORITY_LABEL, PROJECT_STATUS, ProgressBar, StageLinks, StageMarker, StatusBadge, SubtaskList, stageProgress } from '@/components/roadmap'
 import { apiErrorMessage } from '@/api/auth'
 import { roadmapApi } from '@/api/endpoints'
 import { setProjectAccess } from '@/api/projectAccess'
@@ -282,12 +282,13 @@ function Timeline({ stages }: { stages: RoadmapProject['stages'] }) {
                   <StatusBadge status={stage.status} />
                 </div>
                 {stage.description && <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{stage.description}</p>}
-                {active && typeof stage.progress === 'number' && stage.progress > 0 && (
+                {active && stageProgress(stage) > 0 && (
                   <div className="mt-3 flex items-center gap-3">
-                    <ProgressBar value={stage.progress} className="flex-1" />
-                    <span className="text-xs tabular-nums text-ink-muted">{stage.progress}%</span>
+                    <ProgressBar value={stageProgress(stage)} className="flex-1" />
+                    <span className="text-xs tabular-nums text-ink-muted">{stageProgress(stage)}%</span>
                   </div>
                 )}
+                <SubtaskList subtasks={stage.subtasks} />
                 <StageLinks links={stage.links} />
               </div>
             </li>
