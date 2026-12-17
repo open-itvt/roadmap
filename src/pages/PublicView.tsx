@@ -17,6 +17,7 @@ export function PublicView() {
   const [tab, setTab] = useState<'roadmap' | 'details'>('roadmap')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [refreshedAt, setRefreshedAt] = useState<number | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -28,6 +29,13 @@ export function PublicView() {
       setError('Nie udało się pobrać roadmapy. Spróbuj odświeżyć stronę.')
     }
   }, [])
+
+  // Manual refresh: the icon spins until the data arrived and at least 2 seconds passed.
+  const refresh = useCallback(async () => {
+    setRefreshing(true)
+    await Promise.all([load(), new Promise((resolve) => setTimeout(resolve, 2000))])
+    setRefreshing(false)
+  }, [load])
 
   useEffect(() => {
     void load()
@@ -62,10 +70,10 @@ export function PublicView() {
             <span className="text-[15px] font-semibold tracking-tight">Roadmap</span>
           </div>
           <button
-            type="button" onClick={() => void load()} aria-label="Odśwież"
+            type="button" onClick={() => void refresh()} disabled={refreshing} aria-label="Odśwież"
             className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink-faint hover:bg-white/5 hover:text-ink"
           >
-            <LuRefreshCw className="h-3.5 w-3.5" />
+            <LuRefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
             {refreshedAt ? `Odświeżono ${new Date(refreshedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}` : 'Odśwież'}
           </button>
         </div>
