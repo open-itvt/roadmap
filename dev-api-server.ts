@@ -50,6 +50,12 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(body))
   }
 
+  if (/^\/llms\/?$/.test(pathname)) {
+    res.writeHead(308, { Location: '/llms.txt' })
+    res.end()
+    return
+  }
+
   for (const route of ROUTES) {
     const match = route.pattern.exec(pathname)
     if (!match) continue

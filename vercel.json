@@ -47,6 +47,13 @@
       "dest": "/api/roadmap.ts"
     },
     {
+      "src": "^/llms/?$",
+      "status": 308,
+      "headers": {
+        "Location": "/llms.txt"
+      }
+    },
+    {
       "src": "^/llms\\.txt$",
       "dest": "/api/llms.ts?doc=index"
     },
