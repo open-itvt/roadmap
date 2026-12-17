@@ -23,7 +23,7 @@ export async function reset(key: string): Promise<void> {
 }
 
 /** Replies 429 and returns true when blocked. */
-export async function limited(req: any, res: any, scope: string, id: string, limit: number, windowSeconds: number): Promise<boolean> {
+export async function limited(_req: any, res: any, scope: string, id: string, limit: number, windowSeconds: number): Promise<boolean> {
   const wait = await hit(`${scope}:${id}`, limit, windowSeconds)
   if (!wait) return false
   res.setHeader('Retry-After', String(wait))

@@ -2,15 +2,15 @@
   "version": 2,
   "builds": [
     {
-      "src": "api/admin/*.ts",
+      "src": "api/admin/[...path].ts",
       "use": "@vercel/node"
     },
     {
-      "src": "api/auth/*.ts",
+      "src": "api/auth/[...path].ts",
       "use": "@vercel/node"
     },
     {
-      "src": "api/check-cache.ts",
+      "src": "api/projects/[...path].ts",
       "use": "@vercel/node"
     },
     {
@@ -18,39 +18,7 @@
       "use": "@vercel/node"
     },
     {
-      "src": "api/projects/index.ts",
-      "use": "@vercel/node"
-    },
-    {
-      "src": "api/projects/*/index.ts",
-      "use": "@vercel/node"
-    },
-    {
-      "src": "api/projects/*/stages/index.ts",
-      "use": "@vercel/node"
-    },
-    {
-      "src": "api/projects/*/unlock.ts",
-      "use": "@vercel/node"
-    },
-    {
-      "src": "api/projects/*/stages/reorder.ts",
-      "use": "@vercel/node"
-    },
-    {
-      "src": "api/projects/*/stages/*/index.ts",
-      "use": "@vercel/node"
-    },
-    {
-      "src": "api/projects/*/stages/*/notes.ts",
-      "use": "@vercel/node"
-    },
-    {
-      "src": "api/projects/*/stages/*/links/index.ts",
-      "use": "@vercel/node"
-    },
-    {
-      "src": "api/projects/*/stages/*/links/*.ts",
+      "src": "api/check-cache.ts",
       "use": "@vercel/node"
     },
     {
@@ -79,40 +47,8 @@
       "dest": "/api/check-cache.ts"
     },
     {
-      "src": "^/api/projects$",
-      "dest": "/api/projects/index.ts"
-    },
-    {
-      "src": "^/api/projects/([^/]+)/unlock$",
-      "dest": "/api/projects/[projectId]/unlock.ts?projectId=$1"
-    },
-    {
-      "src": "^/api/projects/([^/]+)/stages/reorder$",
-      "dest": "/api/projects/[projectId]/stages/reorder.ts?projectId=$1"
-    },
-    {
-      "src": "^/api/projects/([^/]+)/stages/([^/]+)/links/([^/]+)$",
-      "dest": "/api/projects/[projectId]/stages/[stageId]/links/[linkId].ts?projectId=$1&stageId=$2&linkId=$3"
-    },
-    {
-      "src": "^/api/projects/([^/]+)/stages/([^/]+)/notes$",
-      "dest": "/api/projects/[projectId]/stages/[stageId]/notes.ts?projectId=$1&stageId=$2"
-    },
-    {
-      "src": "^/api/projects/([^/]+)/stages/([^/]+)/links$",
-      "dest": "/api/projects/[projectId]/stages/[stageId]/links/index.ts?projectId=$1&stageId=$2"
-    },
-    {
-      "src": "^/api/projects/([^/]+)/stages/([^/]+)$",
-      "dest": "/api/projects/[projectId]/stages/[stageId]/index.ts?projectId=$1&stageId=$2"
-    },
-    {
-      "src": "^/api/projects/([^/]+)/stages$",
-      "dest": "/api/projects/[projectId]/stages/index.ts?projectId=$1"
-    },
-    {
-      "src": "^/api/projects/([^/]+)$",
-      "dest": "/api/projects/[projectId]/index.ts?projectId=$1"
+      "src": "^/api/projects(?:/(.*))?$",
+      "dest": "/api/projects/[...path].ts?path=$1"
     },
     {
       "handle": "filesystem"

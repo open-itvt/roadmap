@@ -14,15 +14,7 @@ const ROUTES: Array<{ pattern: RegExp; file: string; params: string[]; catchAll?
   { pattern: /^\/api\/admin(?:\/(.*))?$/, file: 'api/admin/[...path].ts', params: ['path'], catchAll: true },
   { pattern: /^\/api\/roadmap$/, file: 'api/roadmap.ts', params: [] },
   { pattern: /^\/api\/check-cache$/, file: 'api/check-cache.ts', params: [] },
-  { pattern: /^\/api\/projects$/, file: 'api/projects/index.ts', params: [] },
-  { pattern: /^\/api\/projects\/([^/]+)\/unlock$/, file: 'api/projects/[projectId]/unlock.ts', params: ['projectId'] },
-  { pattern: /^\/api\/projects\/([^/]+)\/stages\/reorder$/, file: 'api/projects/[projectId]/stages/reorder.ts', params: ['projectId'] },
-  { pattern: /^\/api\/projects\/([^/]+)\/stages\/([^/]+)\/links\/([^/]+)$/, file: 'api/projects/[projectId]/stages/[stageId]/links/[linkId].ts', params: ['projectId', 'stageId', 'linkId'] },
-  { pattern: /^\/api\/projects\/([^/]+)\/stages\/([^/]+)\/links$/, file: 'api/projects/[projectId]/stages/[stageId]/links/index.ts', params: ['projectId', 'stageId'] },
-  { pattern: /^\/api\/projects\/([^/]+)\/stages\/([^/]+)\/notes$/, file: 'api/projects/[projectId]/stages/[stageId]/notes.ts', params: ['projectId', 'stageId'] },
-  { pattern: /^\/api\/projects\/([^/]+)\/stages\/([^/]+)$/, file: 'api/projects/[projectId]/stages/[stageId]/index.ts', params: ['projectId', 'stageId'] },
-  { pattern: /^\/api\/projects\/([^/]+)\/stages$/, file: 'api/projects/[projectId]/stages/index.ts', params: ['projectId'] },
-  { pattern: /^\/api\/projects\/([^/]+)$/, file: 'api/projects/[projectId]/index.ts', params: ['projectId'] },
+  { pattern: /^\/api\/projects(?:\/(.*))?$/, file: 'api/projects/[...path].ts', params: ['path'], catchAll: true },
 ]
 
 const handlers = new Map<string, any>()
