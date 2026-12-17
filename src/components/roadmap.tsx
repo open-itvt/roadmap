@@ -1,4 +1,4 @@
-import { LuBan, LuCheck, LuCircleDot, LuExternalLink, LuGithub, LuCircle, LuFileText, LuPlay } from 'react-icons/lu'
+import { LuBan, LuCheck, LuX, LuCircleDot, LuExternalLink, LuGithub, LuCircle, LuFileText, LuPlay } from 'react-icons/lu'
 import { Badge, cn, type Tone } from '@/components/ui'
 import type { Link, Project, Stage } from '@/types'
 
@@ -6,6 +6,7 @@ export const STAGE_STATUS: Record<Stage['status'], { label: string; tone: Tone; 
   completed: { label: 'Zakończone', tone: 'lime', marker: 'bg-lime text-bg' },
   'in-progress': { label: 'W trakcie', tone: 'blue', marker: 'bg-accent/15 text-accent-soft ring-1 ring-accent/40' },
   blocked: { label: 'Zablokowane', tone: 'red', marker: 'bg-danger/15 text-danger ring-1 ring-danger/40' },
+  rejected: { label: 'Odrzucone', tone: 'red', marker: 'bg-danger text-bg' },
   pending: { label: 'Oczekujące', tone: 'amber', marker: 'bg-amber-soft/10 text-amber-soft ring-1 ring-amber-soft/30' },
 }
 
@@ -24,7 +25,7 @@ export function StatusBadge({ status }: { status: Stage['status'] }) {
 
 export function StageMarker({ stage, index, size = 'md' }: { stage: Stage; index: number; size?: 'sm' | 'md' }) {
   const meta = STAGE_STATUS[stage.status] || STAGE_STATUS.pending
-  const Icon = { completed: LuCheck, 'in-progress': LuCircleDot, blocked: LuBan, pending: null }[stage.status]
+  const Icon = { completed: LuCheck, 'in-progress': LuCircleDot, blocked: LuBan, rejected: LuX, pending: null }[stage.status]
   return (
     <span className={cn('grid shrink-0 place-items-center rounded-full text-[13px] font-semibold', size === 'md' ? 'h-9 w-9' : 'h-7 w-7 text-xs', meta.marker)}>
       {Icon ? <Icon className="h-4 w-4" strokeWidth={2.5} /> : index + 1}

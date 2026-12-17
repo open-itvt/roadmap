@@ -58,7 +58,7 @@ export interface Stage {
   projectId: string
   name: string
   description: string
-  status: 'pending' | 'in-progress' | 'completed' | 'blocked'
+  status: 'pending' | 'in-progress' | 'completed' | 'blocked' | 'rejected'
   icon: string
   order: number
   progress?: number

@@ -148,7 +148,13 @@ export const pickProjectInput = (b: any) =>
     'progress', 'startDate', 'lastUpdate', 'teamSize', 'technologies', 'goals', 'visibility', 'accessTtlHours',
   ])
 
-export const pickStageInput = (b: any) => pick(b, ['name', 'description', 'icon', 'status', 'order', 'progress'])
+const STAGE_STATUSES = ['pending', 'in-progress', 'completed', 'blocked', 'rejected']
+
+export const pickStageInput = (b: any) => {
+  const input = pick(b, ['name', 'description', 'icon', 'status', 'order', 'progress'])
+  if (input.status !== undefined && !STAGE_STATUSES.includes(input.status)) delete input.status
+  return input
+}
 
 export function isSafeUrl(value: unknown): boolean {
   if (typeof value !== 'string') return false
